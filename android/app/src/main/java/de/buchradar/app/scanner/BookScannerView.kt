@@ -63,6 +63,9 @@ import kotlin.math.abs
 
 class ShelfScanCorrection(val groupId: String, val confirm: (String, String) -> Unit)
 
+/** Time budget for reading the separated spines of a shelf photo; shorter budgets lost spines on the reference shelf. */
+private const val SHELF_BUDGET_MILLIS = 15_000L
+
 /** ISBNs from barcodes: EAN-13 (978/979) first; QR codes only when no EAN carries an ISBN. */
 internal fun codeIsbns(codes: List<Barcode>): List<String> {
     val ean = codes.filter { it.format == Barcode.FORMAT_EAN_13 }.mapNotNull { BookIdentity.isbnFromCode(it.rawValue, qr = false) }.distinct()
@@ -399,8 +402,16 @@ internal suspend fun readPhoto(still: Bitmap, mode: ScannerMode, correcting: Boo
     val ranked = BookIdentity.rankedIsbns(recognized.text)
     ranked.singleOrNull()?.let { return it }
     if (ranked.size > 1) return IsbnChoice(ranked)
+    val upright0 = recognized.toPieces()
+    // Rotated passes only when they can matter: not in Buch mode with readable text. Automatik needs them to
+    // tell a shelf (vertical spines) from a cover or page.
+    val uprightLetters = upright0.sumOf { p -> p.text.count(Char::isLetter) }
+    val needRotations = when {
+        correcting || mode == ScannerMode.SINGLE_BOOK -> uprightLetters < 8
+        else -> true
+    }
     val pieces = mutableListOf<OcrPiece>()
-    for (piece in recognized.toPieces() + listOf(90, 270).flatMap { degrees ->
+    for (piece in upright0 + if (!needRotations) emptyList() else listOf(90, 270).flatMap { degrees ->
         recognizer.process(InputImage.fromBitmap(still, degrees)).awaitCompletion().toPieces()
             .map { unrotatePiece(it, degrees, still.width, still.height) }
     }) {
@@ -409,10 +420,9 @@ internal suspend fun readPhoto(still: Bitmap, mode: ScannerMode, correcting: Boo
     }
     val groups = groupSpines(pieces, still.width, still.height)
     val vertical = { group: List<OcrPiece> -> group.any { abs(it.angle % 180) in 55f..125f } }
-    val looksShelf = groups.size >= 3 && groups.count(vertical) >= 2
-    val isShelf = !correcting && (mode == ScannerMode.SHELF || mode == ScannerMode.AUTOMATIC && looksShelf)
+    val isShelf = !correcting && (mode == ScannerMode.SHELF || mode == ScannerMode.AUTOMATIC && PhotoClassifier.looksLikeShelf(upright0, pieces, groups))
     if (isShelf) {
-        val separated = readShelfRegions(still, recognizer, protectedPieces = pieces)
+        val separated = readShelfRegions(still, recognizer, budgetMillis = SHELF_BUDGET_MILLIS, protectedPieces = pieces)
         val found = groups.map(::spineText).filter(::isUsefulSpineText)
         val texts = separated?.texts?.filter(::isUsefulSpineText)?.takeIf { it.isNotEmpty() } ?: found
         val warning = when {
