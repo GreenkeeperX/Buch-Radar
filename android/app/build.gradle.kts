@@ -14,7 +14,10 @@ val localSettings = Properties().apply {
 val momoxToken = providers.environmentVariable("MOMOX_API_TOKEN").orNull ?: localSettings.getProperty("momox.apiToken", "")
 // Private builds only; public release APKs are built with an empty key like the Momox token.
 val googleBooksKey = providers.environmentVariable("GOOGLE_BOOKS_API_KEY").orNull ?: localSettings.getProperty("googleBooks.apiKey", "")
-if (momoxToken.isNotBlank() || googleBooksKey.isNotBlank())
+// eBay price hint (Browse API): private builds only; empty values switch the feature off completely.
+val ebayAppId = providers.environmentVariable("EBAY_APP_ID").orNull ?: localSettings.getProperty("ebay.appId", "")
+val ebayCertId = providers.environmentVariable("EBAY_CERT_ID").orNull ?: localSettings.getProperty("ebay.certId", "")
+if (momoxToken.isNotBlank() || googleBooksKey.isNotBlank() || ebayAppId.isNotBlank())
     logger.lifecycle("Hinweis: Dieser Build enthält private Zugangswerte (Momox/Google Books). Die APK nicht weitergeben oder veröffentlichen.")
 
 android {
@@ -28,6 +31,8 @@ android {
         versionName = "0.15.0"
         buildConfigField("String", "MOMOX_API_TOKEN", "\"${momoxToken.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField("String", "GOOGLE_BOOKS_API_KEY", "\"${googleBooksKey.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+        buildConfigField("String", "EBAY_APP_ID", "\"${ebayAppId.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+        buildConfigField("String", "EBAY_CERT_ID", "\"${ebayCertId.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // OpenCV (cover confirmation) ships large native libraries per ABI; the app targets phones only.
         ndk { abiFilters += listOf("arm64-v8a") }

@@ -57,6 +57,13 @@ fun BookDetailsScreen(
     val history by dao.observeHistory(book.isbn).collectAsState(initial = emptyList())
     val pending by dao.observePendingIsbns().collectAsState(initial = emptyList())
     val queued = book.isbn.isNotBlank() && book.isbn in pending
+    val ebay = remember { de.buchradar.app.network.EbayPriceSource.forApp(context) }
+    val offer = de.buchradar.app.domain.BookListQuery.offeredCents(book)
+    val ebayHint by produceState<String?>(null, book.isbn, offer, book.lastCheckedAt) {
+        value = if (ebay.enabled && book.soldAt == null && book.lastCheckedAt != null &&
+            de.buchradar.app.network.EbayPriceHint.worthAsking(book.isbn.isNotBlank(), offer))
+            de.buchradar.app.network.EbayPriceHint.hint(de.buchradar.app.domain.catchingOperation { ebay.summary(book.isbn) }.getOrNull(), offer) else null
+    }
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -105,6 +112,10 @@ fun BookDetailsScreen(
                 }
                 if (book.isbn.isNotBlank() && book.momoxStatus == "UNKNOWN" && book.lastCheckedAt != null && book.lastAttemptStatus != "ERROR") item {
                     InfoBanner("Momox kann diese ISBN keinem Artikel zuordnen. Prüfe, ob ISBN und Ausgabe stimmen; sonst kauft Momox dieses Buch nicht an.")
+                }
+                // eBay asking prices, only when Momox has answered with no or a low offer; off without eBay keys.
+                if (ebayHint != null) item {
+                    Text(ebayHint!!, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (book.lastAttemptStatus == "ERROR") item {
                     InfoBanner("Letzte Prüfung fehlgeschlagen" + (book.lastError?.let { ": $it" } ?: "") + ". Das ältere Ergebnis bleibt erhalten.")

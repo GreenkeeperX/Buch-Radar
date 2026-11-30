@@ -1,0 +1,9 @@
+{"total": 7, "itemSummaries": [
+  {"price": {"value": "6.50", "currency": "EUR"}, "condition": "Gebraucht"},
+  {"price": {"value": "8.00", "currency": "EUR"}, "condition": "Gebraucht"},
+  {"price": {"value": "7.20", "currency": "EUR"}, "condition": "Sehr gut"},
+  {"price": {"value": "9.90", "currency": "EUR"}, "condition": "Gut"},
+  {"price": {"value": "8.50", "currency": "EUR"}, "condition": "Gebraucht"},
+  {"price": {"value": "120.00", "currency": "EUR"}, "condition": "Gebraucht"},
+  {"price": {"value": "11.00", "currency": "GBP"}, "condition": "Used"}
+]}
