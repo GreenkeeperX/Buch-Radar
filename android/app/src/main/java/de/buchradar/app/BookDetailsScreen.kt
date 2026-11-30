@@ -59,8 +59,9 @@ fun BookDetailsScreen(
     val queued = book.isbn.isNotBlank() && book.isbn in pending
     val ebay = remember { de.buchradar.app.network.EbayPriceSource.forApp(context) }
     val offer = de.buchradar.app.domain.BookListQuery.offeredCents(book)
-    val ebayHint by produceState<String?>(null, book.isbn, offer, book.lastCheckedAt) {
-        value = if (ebay.enabled && book.soldAt == null && book.lastCheckedAt != null &&
+    var ebayHint by remember(book.isbn) { mutableStateOf<String?>(null) }
+    LaunchedEffect(book.isbn, offer, book.lastCheckedAt) {
+        ebayHint = if (ebay.enabled && book.soldAt == null && book.lastCheckedAt != null &&
             de.buchradar.app.network.EbayPriceHint.worthAsking(book.isbn.isNotBlank(), offer))
             de.buchradar.app.network.EbayPriceHint.hint(de.buchradar.app.domain.catchingOperation { ebay.summary(book.isbn) }.getOrNull(), offer) else null
     }
