@@ -1,5 +1,7 @@
 package de.buchradar.app
 
+import de.buchradar.app.access.Access
+import de.buchradar.app.access.AccessKeys
 import android.content.Context
 import androidx.room.withTransaction
 import de.buchradar.app.data.*
@@ -36,7 +38,8 @@ object MomoxCheckCoordinator {
 
     /** A run paused only because an earlier build had no access continues once this build has one. */
     suspend fun resumeIfAccessArrived(context: Context) {
-        if (BuildConfig.MOMOX_API_TOKEN.isBlank()) return
+        AccessKeys.init(context)
+        if (AccessKeys.get(Access.MOMOX).isBlank()) return
         if (BuchRadarDatabase.get(context).bookDao().getRun()?.pausedReason == MomoxCatalog.MISSING_ACCESS) resume(context)
     }
 
@@ -59,6 +62,7 @@ object MomoxCheckCoordinator {
 
     /** Returns true if pending work should be retried; runs well below worker limits. */
     suspend fun drain(context: Context): Boolean = consumer.withLock {
+        AccessKeys.init(context)
         val db = BuchRadarDatabase.get(context)
         val dao = db.bookDao()
         val deadline = android.os.SystemClock.elapsedRealtime() + 4 * 60_000L

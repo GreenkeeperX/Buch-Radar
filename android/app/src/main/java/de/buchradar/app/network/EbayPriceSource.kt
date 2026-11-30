@@ -92,7 +92,9 @@ class EbayPriceSource(
 
         fun forApp(context: Context): EbayPriceSource {
             val prefs = context.applicationContext.getSharedPreferences("buchradar_ebay_cache", Context.MODE_PRIVATE)
-            return EbayPriceSource(de.buchradar.app.BuildConfig.EBAY_APP_ID, de.buchradar.app.BuildConfig.EBAY_CERT_ID,
+            de.buchradar.app.access.AccessKeys.init(context)
+            return EbayPriceSource(de.buchradar.app.access.AccessKeys.get(de.buchradar.app.access.Access.EBAY_APP_ID),
+                de.buchradar.app.access.AccessKeys.get(de.buchradar.app.access.Access.EBAY_CERT_ID),
                 cache = object : SummaryCache {
                     override fun get(isbn: String): Pair<Long, EbayPriceHint.Summary?>? {
                         val raw = prefs.getString(isbn, null) ?: return null

@@ -30,6 +30,7 @@ class MomoxPeriodicWorker(context: Context, params: WorkerParameters) : Coroutin
 
 class MomoxQueueWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = try {
+        de.buchradar.app.access.AccessKeys.init(applicationContext)
         if (MomoxCheckCoordinator.drain(applicationContext)) Result.retry()
         else {
             notifyResult()

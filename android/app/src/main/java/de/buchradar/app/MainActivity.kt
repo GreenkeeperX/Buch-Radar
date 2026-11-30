@@ -161,6 +161,7 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        de.buchradar.app.access.AccessKeys.init(applicationContext)
         setContent {
             val context = LocalContext.current
             var themeMode by rememberSaveable {

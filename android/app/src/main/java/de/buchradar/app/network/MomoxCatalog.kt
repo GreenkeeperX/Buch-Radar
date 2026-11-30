@@ -10,7 +10,8 @@ import retrofit2.http.GET
 import retrofit2.http.Headers
 import retrofit2.http.Query
 import retrofit2.http.Header
-import de.buchradar.app.BuildConfig
+import de.buchradar.app.access.Access
+import de.buchradar.app.access.AccessKeys
 import de.buchradar.app.domain.BookIdentity
 import retrofit2.HttpException
 import java.io.IOException
@@ -55,10 +56,11 @@ object MomoxCatalog {
     }
 
     suspend fun check(isbn: String): MomoxCheck {
-        if (BuildConfig.MOMOX_API_TOKEN.isBlank()) throw MomoxCheckException(MISSING_ACCESS, null, retryable = false, pauseQueue = true)
+        val token = AccessKeys.get(Access.MOMOX)
+        if (token.isBlank()) throw MomoxCheckException(MISSING_ACCESS, null, retryable = false, pauseQueue = true)
         val startedAt = SystemClock.elapsedRealtime()
         val response = try {
-            api.offer(BookIdentity.canonicalIsbn(isbn) ?: throw IllegalArgumentException("Ungültige ISBN"), BuildConfig.MOMOX_API_TOKEN)
+            api.offer(BookIdentity.canonicalIsbn(isbn) ?: throw IllegalArgumentException("Ungültige ISBN"), token)
         } catch (error: CancellationException) {
             throw error
         } catch (error: HttpException) {
