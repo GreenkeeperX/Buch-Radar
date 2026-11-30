@@ -169,7 +169,9 @@ internal fun BookCard(
     onMomoxCheck: () -> Unit,
     /** Best Momox offer from the stored checks; null when there is not enough history. */
     best: de.buchradar.app.domain.BestPrice.Status? = null,
-    onMarkSold: () -> Unit
+    onMarkSold: () -> Unit,
+    /** Short note about higher asking prices elsewhere (booklooker), or null. */
+    elsewhere: String? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     Card(
@@ -202,6 +204,7 @@ internal fun BookCard(
                         TextButton(onClick = onMomoxCheck, contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier.semantics { contentDescription = "${book.title ?: "Buch"} bei Momox prüfen" }) { Text("Prüfen") }
                 }
+                if (!isSold && elsewhere != null) Text(elsewhere, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
                 when {
                     book.lastAttemptStatus == "ERROR" -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Icon(Icons.Filled.Warning, contentDescription = null, tint = scheme.error, modifier = Modifier.size(16.dp))

@@ -10,7 +10,7 @@ import java.net.UnknownHostException
 object SourceHealth {
     data class State(val attemptAt: Long?, val successAt: Long?, val failure: String?)
 
-    val SOURCES = listOf("momox" to "Momox", "ebay" to "eBay")
+    val SOURCES = listOf("momox" to "Momox", "ebay" to "eBay", "booklooker" to "booklooker")
     private const val PREFS = "buchradar_diagnostics"
 
     /** Short failure kind without any request detail. */

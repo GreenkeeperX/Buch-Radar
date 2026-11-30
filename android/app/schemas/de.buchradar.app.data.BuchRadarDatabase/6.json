@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 6,
-    "identityHash": "5098c327598c6ad195cb29b6d30d502b",
+    "identityHash": "9274a86351217772f2c8d83c922e4242",
     "entities": [
       {
         "tableName": "books",
@@ -160,7 +160,7 @@
       },
       {
         "tableName": "check_history",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `isbn` TEXT NOT NULL, `checkedAt` INTEGER NOT NULL, `status` TEXT NOT NULL, `priceCents` INTEGER, `error` TEXT, `source` TEXT NOT NULL DEFAULT 'momox', `buyer` TEXT)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `isbn` TEXT NOT NULL, `checkedAt` INTEGER NOT NULL, `status` TEXT NOT NULL, `priceCents` INTEGER, `error` TEXT, `source` TEXT NOT NULL DEFAULT 'momox', `buyer` TEXT, `offers` INTEGER)",
         "fields": [
           {
             "fieldPath": "id",
@@ -209,6 +209,12 @@
             "fieldPath": "buyer",
             "columnName": "buyer",
             "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "offers",
+            "columnName": "offers",
+            "affinity": "INTEGER",
             "notNull": false
           }
         ],
@@ -305,7 +311,7 @@
     "views": [],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '5098c327598c6ad195cb29b6d30d502b')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '9274a86351217772f2c8d83c922e4242')"
     ]
   }
 }

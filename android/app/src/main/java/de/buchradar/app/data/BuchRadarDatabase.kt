@@ -18,11 +18,12 @@ abstract class BuchRadarDatabase : RoomDatabase() {
                 .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build().also { instance = it }
         }
-        /** Price source per history row; all existing rows are Momox checks. */
+        /** Price source, buyer and offer count per history row; all existing rows are Momox checks. */
         val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE check_history ADD COLUMN source TEXT NOT NULL DEFAULT 'momox'")
                 db.execSQL("ALTER TABLE check_history ADD COLUMN buyer TEXT")
+                db.execSQL("ALTER TABLE check_history ADD COLUMN offers INTEGER")
             }
         }
         val MIGRATION_4_5 = object : Migration(4, 5) {

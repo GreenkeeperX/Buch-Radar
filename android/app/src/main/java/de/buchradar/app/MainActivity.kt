@@ -162,6 +162,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         de.buchradar.app.access.AccessKeys.init(applicationContext)
+        BooklookerRefresh.schedule(applicationContext)
         setContent {
             val context = LocalContext.current
             var themeMode by rememberSaveable {
@@ -192,6 +193,8 @@ class MainActivity : ComponentActivity() {
                 val pendingSet = remember(pendingIsbns) { pendingIsbns.toSet() }
                 val offerHistory by dao.observeOffers().collectAsState(initial = emptyList())
                 val offersByIsbn = remember(offerHistory) { offerHistory.groupBy { it.isbn } }
+                val booklookerRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER).collectAsState(initial = emptyList())
+                val booklookerByIsbn = remember(booklookerRows) { booklookerRows.associateBy { it.isbn } }
                 val bookListState = rememberLazyListState()
                 var filterMenuOpen by remember { mutableStateOf(false) }
                 // While typing (field focused and keyboard shown), the navigation steps aside so the bottom
@@ -863,7 +866,9 @@ class MainActivity : ComponentActivity() {
                                         onDelete = { search.leave(); deletingBook = book },
                                         onMomoxCheck = { runMomoxCheck(listOf(book)) },
                                         onMarkSold = { markSold(listOf(book.id)) },
-                                        best = offersByIsbn[book.isbn]?.let { de.buchradar.app.domain.BestPrice.of(it, de.buchradar.app.domain.BookListQuery.offeredCents(book)) }
+                                        best = offersByIsbn[book.isbn]?.let { de.buchradar.app.domain.BestPrice.of(it, de.buchradar.app.domain.BookListQuery.offeredCents(book)) },
+                                        elsewhere = booklookerByIsbn[book.isbn]?.let { de.buchradar.app.network.Booklooker.listNote(it.checkedAt, it.offers, it.priceCents,
+                                            de.buchradar.app.domain.BookListQuery.offeredCents(book), System.currentTimeMillis()) }
                                     )
                                 }
                             }

@@ -200,6 +200,11 @@ interface BookDao {
     /** Successful offers of all books, for the best-price marker in the list. */
     @Query("SELECT * FROM check_history WHERE status = 'AVAILABLE' AND priceCents > 0 AND source = 'momox'")
     fun observeOffers(): Flow<List<CheckHistory>>
+    /** Newest row per ISBN of one source, e.g. booklooker asking prices. */
+    @Query("SELECT * FROM check_history WHERE source = :source AND id IN (SELECT MAX(id) FROM check_history WHERE source = :source GROUP BY isbn)")
+    fun observeLatest(source: String): Flow<List<CheckHistory>>
+    @Query("SELECT * FROM check_history WHERE source = :source AND id IN (SELECT MAX(id) FROM check_history WHERE source = :source GROUP BY isbn)")
+    suspend fun latest(source: String): List<CheckHistory>
     @Query("DELETE FROM check_history WHERE id NOT IN (SELECT id FROM check_history ORDER BY checkedAt DESC LIMIT 3000)")
     suspend fun pruneHistory()
 }

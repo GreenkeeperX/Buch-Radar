@@ -24,9 +24,11 @@ data class CheckHistory(
     /** Price source, e.g. "momox"; offers of different sources never mix in best-price or list logic. */
     @androidx.room.ColumnInfo(defaultValue = SOURCE_MOMOX) val source: String = SOURCE_MOMOX,
     /** Buyer named by a comparison source (e.g. "Studibuch"); null for direct sources. */
-    val buyer: String? = null
+    val buyer: String? = null,
+    /** Number of offers behind [priceCents] for listing sources such as booklooker; null for buy-back offers. */
+    val offers: Int? = null
 ) {
-    companion object { const val SOURCE_MOMOX = "momox" }
+    companion object { const val SOURCE_MOMOX = "momox"; const val SOURCE_BOOKLOOKER = "booklooker" }
 }
 
 @Entity(tableName = "check_run")

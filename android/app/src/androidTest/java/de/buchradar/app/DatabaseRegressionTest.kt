@@ -107,7 +107,7 @@ class DatabaseRegressionTest {
         val db = Room.databaseBuilder(context, BuchRadarDatabase::class.java, name).addMigrations(BuchRadarDatabase.MIGRATION_5_6).build()
         try {
             val history = db.bookDao().observeOffers().first().single()
-            assertEquals("momox", history.source); assertNull(history.buyer); assertEquals(563, history.priceCents)
+            assertEquals("momox", history.source); assertNull(history.buyer); assertNull(history.offers); assertEquals(563, history.priceCents)
             db.bookDao().insertHistory(CheckHistory(isbn = "9780804429573", checkedAt = 200, status = "AVAILABLE", priceCents = 900, source = "rebuy"))
             assertEquals(listOf(563), db.bookDao().observeOffers().first().map { it.priceCents })
             assertEquals(1, db.bookDao().observeHistory("9780804429573").first().size)
