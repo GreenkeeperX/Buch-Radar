@@ -28,6 +28,8 @@ import androidx.compose.ui.Alignment
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalView
@@ -113,7 +115,17 @@ fun BookScannerView(
     val selection = remember(correction?.groupId) { ScannerSelection(mode, correction?.groupId) }
     val correctionCallback by rememberUpdatedState(correction?.confirm)
     val recognizer = remember { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
-    val barcodeScanner = remember { BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_EAN_13, Barcode.FORMAT_QR_CODE).build()) }
+    // The bound camera, for zoom and focus; set when CameraX has bound the use cases.
+    val camera = remember { java.util.concurrent.atomic.AtomicReference<androidx.camera.core.Camera?>(null) }
+    var zoomed by remember { mutableStateOf(false) }
+    // ML Kit suggests a zoom when a barcode is too small to decode; capped at 3x so the book stays in view.
+    val barcodeScanner = remember {
+        BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_EAN_13, Barcode.FORMAT_QR_CODE)
+            .setZoomSuggestionOptions(com.google.mlkit.vision.barcode.ZoomSuggestionOptions.Builder { ratio ->
+                val control = camera.get()?.cameraControl ?: return@Builder false
+                control.setZoomRatio(minOf(ratio, 3f)); true
+            }.setMaxSupportedZoomRatio(3f).build()).build())
+    }
     val photoHolder = remember { PhotoHolder() }
     var photo by remember(selection) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     var reading by remember(selection) { mutableStateOf<PhotoReading?>(null) }
@@ -150,6 +162,8 @@ fun BookScannerView(
         photoJob = scope.launch {
             try {
                 // A full-resolution still; the latest analysis frame is the fallback when no still is possible.
+                // Focus on the centre first (at most 600 ms), then take the still.
+                camera.get()?.let { focusAt(it, preview, preview.width / 2f, preview.height / 2f, waitMillis = 600) }
                 val still = capture.value?.let { captureStill(context, it, maxSide = 2560) }
                     ?: latestFrame.getAndSet(null)
                 if (still == null) { hint = "Foto nicht möglich – bitte erneut versuchen"; return@launch }
@@ -242,8 +256,26 @@ fun BookScannerView(
         },
         onModeChange = { if (selection.select(it)) { mode = it; retake() } },
         onClose = close,
-        photo = photo
-    ) { AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize()) }
+        photo = photo,
+        zoomed = zoomed,
+        onZoom = {
+            zoomed = !zoomed
+            camera.get()?.cameraControl?.setZoomRatio(if (zoomed) 2f else 1f)
+        }
+    ) {
+        AndroidView(factory = {
+            preview.apply {
+                // Tap on the preview focuses there (useful for small imprint text close up).
+                setOnTouchListener { view, event ->
+                    if (event.action == android.view.MotionEvent.ACTION_UP) {
+                        camera.get()?.let { cam -> scope.launch { focusAt(cam, preview, event.x, event.y, waitMillis = 0) } }
+                        view.performClick()
+                    }
+                    true
+                }
+            }
+        }, modifier = Modifier.fillMaxSize())
+    }
 
     LaunchedEffect(preview, owner, selection) {
         val executor = Executors.newSingleThreadExecutor()
@@ -323,12 +355,12 @@ fun BookScannerView(
                 val still = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                     .setResolutionSelector(ResolutionSelector.Builder().setResolutionStrategy(ResolutionStrategy(Size(2592, 1944), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build()).build()
                 try {
-                    active.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, group(still))
+                    camera.set(active.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, group(still)))
                     capture.value = still
                 } catch (unsupported: IllegalArgumentException) {
                     AppLog.add(context, "Kamera: kein zusätzliches Foto möglich, Foto nutzt Vorschaubild")
                     active.unbindAll()
-                    active.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, group(null))
+                    camera.set(active.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, group(null)))
                 }
             }
             awaitCancellation()
@@ -400,7 +432,8 @@ internal fun ScannerLayout(
     finalizing: Boolean, onConfirm: () -> Unit, onModeChange: (ScannerMode) -> Unit, onClose: () -> Unit,
     modifier: Modifier = Modifier, panelModifier: Modifier = Modifier, oldScriptSlot: Boolean = false,
     oldScriptOffer: Boolean = false, onOldScript: () -> Unit = {}, hasPhoto: Boolean = false, onShutter: () -> Unit = {},
-    photo: androidx.compose.ui.graphics.ImageBitmap? = null, preview: @Composable () -> Unit
+    photo: androidx.compose.ui.graphics.ImageBitmap? = null, zoomed: Boolean = false, onZoom: (() -> Unit)? = null,
+    preview: @Composable () -> Unit
 ) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).safeDrawingPadding().background(Color.Black)) {
@@ -413,6 +446,11 @@ internal fun ScannerLayout(
                 if (photo != null) androidx.compose.foundation.Image(photo, contentDescription = "Aufgenommenes Foto",
                     modifier = Modifier.fillMaxSize().background(Color.Black),
                     contentScale = androidx.compose.ui.layout.ContentScale.Fit, alignment = Alignment.TopCenter)
+                // 2x zoom for small ISBNs in imprint text; hidden on the frozen photo.
+                if (onZoom != null && photo == null) FilterChip(selected = zoomed, onClick = onZoom,
+                    label = { Text(if (zoomed) "2× an" else "2×") },
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).heightIn(min = 48.dp)
+                        .semantics { contentDescription = if (zoomed) "Vergrößerung ausschalten" else "Zweifach vergrößern" })
                 FilledTonalButton(onClick = onShutter, enabled = !finalizing,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).heightIn(min = de.buchradar.app.ui.ImportantButtonHeight)) {
                     if (hasPhoto) Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
@@ -575,3 +613,19 @@ private fun coverCopy(image: Bitmap): Bitmap? = runCatching {
     Bitmap.createScaledBitmap(image, (image.width * scale).toInt().coerceAtLeast(1), (image.height * scale).toInt().coerceAtLeast(1), true)
         .let { if (it === image) image.copy(Bitmap.Config.ARGB_8888, false) else it }
 }.getOrNull()
+
+/** Focuses (and meters) at a point of the preview; optionally waits up to [waitMillis] for the result. */
+private suspend fun focusAt(camera: androidx.camera.core.Camera, preview: PreviewView, x: Float, y: Float, waitMillis: Long) {
+    runCatching {
+        val point = preview.meteringPointFactory.createPoint(x, y)
+        val action = androidx.camera.core.FocusMeteringAction.Builder(point,
+            androidx.camera.core.FocusMeteringAction.FLAG_AF or androidx.camera.core.FocusMeteringAction.FLAG_AE)
+            .setAutoCancelDuration(4, java.util.concurrent.TimeUnit.SECONDS).build()
+        val future = camera.cameraControl.startFocusAndMetering(action)
+        if (waitMillis > 0) withTimeoutOrNull(waitMillis) {
+            suspendCancellableCoroutine<Unit> { continuation ->
+                future.addListener({ if (continuation.isActive) continuation.resume(Unit) }, Runnable::run)
+            }
+        }
+    }
+}

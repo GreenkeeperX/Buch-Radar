@@ -73,4 +73,40 @@ class PhotoReadingBenchmarkTest {
         recognizer.close(); barcodes.close()
         File(directory, "live.json").writeText(report.toString())
     }
+
+    /**
+     * Small printed ISBNs in synthetic imprint pages (rendered at 4000 px, no private data): text recognition
+     * on the full view (1x) vs. the centre half (2x zoom), both scaled to the 1920 px analysis frame.
+     */
+    @Test fun smallIsbnZoom() = runBlocking {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("photoBenchmark") == "true")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        val isbns = listOf("978-3-12-517154-1", "978-0-14-032872-1", "978-3-446-23050-4", "978-3-596-90535-2")
+        val report = JSONArray()
+        for (textPx in listOf(18f, 24f, 32f, 44f)) for (isbn in isbns) {
+            val page = android.graphics.Bitmap.createBitmap(3000, 4000, android.graphics.Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(page); canvas.drawColor(android.graphics.Color.WHITE)
+            val paint = android.graphics.Paint().apply { color = android.graphics.Color.BLACK; textSize = textPx; isAntiAlias = true }
+            var y = 1500f
+            for (line in listOf("Originalausgabe", "© 2019 Beispielverlag GmbH, München", "Alle Rechte vorbehalten",
+                    "Druck und Bindung: Beispieldruck", "9 8 7 6 5 4 3 2 1  2023 2022 2021", "ISBN $isbn", "www.beispielverlag.de")) {
+                canvas.drawText(line, 1100f, y, paint); y += textPx * 1.6f
+            }
+            fun ocr(src: android.graphics.Bitmap): String? {
+                val scale = 1920f / maxOf(src.width, src.height)
+                val frame = android.graphics.Bitmap.createScaledBitmap(src, (src.width * scale).toInt(), (src.height * scale).toInt(), true)
+                val text = kotlinx.coroutines.runBlocking { recognizer.process(com.google.mlkit.vision.common.InputImage.fromBitmap(frame, 0)).awaitCompletion().text }
+                return de.buchradar.app.domain.BookIdentity.confidentIsbn(text)
+            }
+            val wide = ocr(page)
+            val zoomed = ocr(android.graphics.Bitmap.createBitmap(page, 750, 1000, 1500, 2000))
+            val want = de.buchradar.app.domain.BookIdentity.canonicalIsbn(isbn)
+            report.put(JSONObject().put("textPx", textPx).put("wide", wide == want).put("zoom2x", zoomed == want))
+            page.recycle()
+        }
+        recognizer.close()
+        File(context.cacheDir, "photo-benchmark").mkdirs()
+        File(context.cacheDir, "photo-benchmark/zoom.json").writeText(report.toString())
+    }
 }
