@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.filled.Refresh
@@ -83,7 +84,7 @@ private class PhotoHolder {
     @Volatile var bitmap: Bitmap? = null
 }
 
-private const val LIVE_HINT = "Barcode oder ISBN ins Bild halten – oder Foto aufnehmen"
+private const val LIVE_HINT = "Barcode oder ISBN zeigen"
 
 @Composable
 @androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
@@ -108,7 +109,7 @@ fun BookScannerView(
     val textCallback by rememberUpdatedState(onTextConfirmed)
     val shelfCallback by rememberUpdatedState(onShelfConfirmed)
     val oldScriptCallback by rememberUpdatedState(onOldScriptPhoto)
-    val preview = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FIT_CENTER; implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
+    val preview = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER; implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
     var mode by rememberSaveable(initialMode, correction?.groupId) {
         mutableStateOf(if (correction == null) initialMode else ScannerMode.SINGLE_BOOK)
     }
@@ -179,8 +180,8 @@ fun BookScannerView(
                         reading = result
                         hint = when {
                             result.shelfTexts != null -> "${result.shelfTexts.size} Buchrücken erkannt"
-                            result.text.isBlank() -> "Kein lesbarer Text – „Alte Schrift lesen“ oder „Nochmal“"
-                            else -> "Text erkannt – prüfen und suchen"
+                            result.text.isBlank() -> "Kein Text erkannt"
+                            else -> "Text erkannt – bitte prüfen"
                         }
                     }
                 }
@@ -191,7 +192,7 @@ fun BookScannerView(
                 hint = "Zu wenig Speicher – bitte „Foto aufnehmen“ erneut"
             } catch (error: Exception) {
                 AppLog.add(context, "Foto-Auswertung fehlgeschlagen (${error.javaClass.simpleName})")
-                hint = "Foto konnte nicht gelesen werden – bitte „Nochmal“"
+                hint = "Foto nicht lesbar – bitte „Nochmal“"
             } finally { busy = false }
         }
     }
@@ -348,6 +349,8 @@ fun BookScannerView(
                     finally { proxy.close() }
                 }
             }
+            // Wait until the preview is laid out: its viewport crops analysis and still to exactly what is shown.
+            withTimeoutOrNull(2_000) { while (preview.viewPort == null) delay(30) }
             withContext(Dispatchers.Main.immediate) {
                 active.unbindAll()
                 fun group(still: ImageCapture?) = UseCaseGroup.Builder().addUseCase(cameraPreview).addUseCase(analyzer)
@@ -436,63 +439,51 @@ internal fun ScannerLayout(
     preview: @Composable () -> Unit
 ) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).safeDrawingPadding().background(Color.Black)) {
-        val panelLimit = maxHeight * if (LocalConfiguration.current.fontScale >= 1.3f) .45f else .4f
-        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            // Preview (or the frozen photo) fills the width, centred, top-aligned; the shutter floats on it,
-            // so the panel below keeps its size and nothing shifts.
-            Box(Modifier.fillMaxWidth().weight(1f)) {
-                preview()
-                if (photo != null) androidx.compose.foundation.Image(photo, contentDescription = "Aufgenommenes Foto",
-                    modifier = Modifier.fillMaxSize().background(Color.Black),
-                    contentScale = androidx.compose.ui.layout.ContentScale.Fit, alignment = Alignment.TopCenter)
-                // 2x zoom for small ISBNs in imprint text; hidden on the frozen photo.
-                if (onZoom != null && photo == null) FilterChip(selected = zoomed, onClick = onZoom,
-                    label = { Text(if (zoomed) "2× an" else "2×") },
-                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).heightIn(min = 48.dp)
-                        .semantics { contentDescription = if (zoomed) "Vergrößerung ausschalten" else "Zweifach vergrößern" })
-                FilledTonalButton(onClick = onShutter, enabled = !finalizing,
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).heightIn(min = de.buchradar.app.ui.ImportantButtonHeight)) {
-                    if (hasPhoto) Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
-                    else Icon(androidx.compose.ui.res.painterResource(de.buchradar.app.R.drawable.ic_camera), contentDescription = null, modifier = Modifier.size(20.dp))
-                    Text(if (hasPhoto) "Nochmal" else "Foto aufnehmen", modifier = Modifier.padding(start = 8.dp))
-                }
+    val large = LocalConfiguration.current.fontScale >= 1.3f
+    Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).safeDrawingPadding()) {
+        // The preview fills its whole area (FILL_CENTER with a shared viewport, so analysis and photo see exactly
+        // what is shown); the frozen photo uses the same crop and position, and the shutter floats on it.
+        Box(Modifier.fillMaxWidth().weight(1f).background(Color.Black)) {
+            preview()
+            if (photo != null) androidx.compose.foundation.Image(photo, contentDescription = "Aufgenommenes Foto",
+                modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop, alignment = Alignment.Center)
+            if (finalizing) CircularProgressIndicator(Modifier.align(Alignment.Center).size(64.dp))
+            if (onZoom != null && photo == null) FilterChip(selected = zoomed, onClick = onZoom,
+                label = { Text(if (zoomed) "2× an" else "2×") },
+                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).heightIn(min = 48.dp)
+                    .semantics { contentDescription = if (zoomed) "Vergrößerung ausschalten" else "Zweifach vergrößern" })
+            FilledTonalButton(onClick = onShutter, enabled = !finalizing,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).heightIn(min = de.buchradar.app.ui.ImportantButtonHeight)) {
+                if (hasPhoto) Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
+                else Icon(androidx.compose.ui.res.painterResource(de.buchradar.app.R.drawable.ic_camera), contentDescription = null, modifier = Modifier.size(20.dp))
+                Text(if (hasPhoto) "Nochmal" else "Foto aufnehmen", modifier = Modifier.padding(start = 8.dp))
             }
-            Box(Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(max = panelLimit).padding(8.dp)) {
-                Surface(modifier = panelModifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer) {
-                    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (landscape) 4.dp else 8.dp)) {
-                        Text(hint, style = MaterialTheme.typography.titleMedium, minLines = if (landscape) 1 else 2,
-                            maxLines = if (landscape) 1 else 2, overflow = TextOverflow.Ellipsis)
-                        val textLines = if (landscape) 1 else 3
-                        Text(observed, minLines = textLines, maxLines = textLines,
-                            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-                        val searchButton: @Composable (Modifier) -> Unit = { mod ->
-                            Button(onClick = onConfirm, enabled = !finalizing && observed.isNotBlank(),
-                                modifier = mod.heightIn(min = ActionButtonHeight),
-                                colors = ButtonDefaults.buttonColors(
-                                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                )) {
-                                Text(if (shelf) "Buchrücken suchen" else "Jetzt suchen",
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                            }
-                        }
-                        // A fixed slot for "Alte Schrift lesen" outside Regal mode, disabled until a photo shows no
-                        // readable text, so nothing ever shifts under the user's finger.
-                        if (oldScriptSlot) {
-                            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                searchButton(Modifier.weight(1f).fillMaxHeight())
-                                OutlinedButton(onClick = onOldScript, enabled = oldScriptOffer && !finalizing,
-                                    modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = ActionButtonHeight)) {
-                                    Text("Alte Schrift lesen", textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                                }
-                            }
-                        } else searchButton(Modifier.fillMaxWidth())
-                        ScannerModeBar(mode, onModeChange, !finalizing && !correcting, onClose)
+        }
+        // Panel: text scrolls; buttons and mode bar are pinned and always visible, also at 200 %.
+        Surface(modifier = panelModifier.widthIn(max = 560.dp).fillMaxWidth().align(Alignment.CenterHorizontally).padding(8.dp),
+            shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+            Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(if (landscape) 4.dp else 8.dp)) {
+                // Fixed line counts: the panel (and so the preview) keeps its height from live view to photo.
+                Text(hint, style = MaterialTheme.typography.titleMedium, minLines = 1, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
+                Text(observed, minLines = if (landscape) 1 else 3, maxLines = if (landscape) 1 else 3, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyLarge)
+                // Before a photo there is nothing to search: one calm line of the same height instead of grey buttons.
+                if (!hasPhoto) Box(Modifier.fillMaxWidth().heightIn(min = de.buchradar.app.ui.ImportantButtonHeight), contentAlignment = Alignment.Center) {
+                    Text("Für Titel und Regal: Foto aufnehmen", style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                } else Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onConfirm, enabled = !finalizing && observed.isNotBlank(),
+                        modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = de.buchradar.app.ui.ImportantButtonHeight)) {
+                        Text(if (shelf) "Buchrücken suchen" else "Jetzt suchen", textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    }
+                    // Fixed slot outside Regal mode; active only when the photo shows no readable text.
+                    if (oldScriptSlot) OutlinedButton(onClick = onOldScript, enabled = oldScriptOffer && !finalizing,
+                        modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = de.buchradar.app.ui.ImportantButtonHeight)) {
+                        Text("Alte Schrift lesen", textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     }
                 }
+                ScannerModeBar(mode, onModeChange, !finalizing && !correcting, onClose)
             }
         }
     }
