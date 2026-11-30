@@ -28,6 +28,9 @@ import androidx.compose.ui.Alignment
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -55,6 +58,20 @@ import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
 import kotlin.math.abs
 
+class ShelfScanCorrection(val groupId: String, val confirm: (String, String) -> Unit)
+
+/** Result of one still photo: either a single book's text or a shelf's spine texts. */
+internal class PhotoReading(val text: String, val shelfTexts: List<String>?, val shelfWarning: String?, val singleCover: Boolean)
+
+/** Keeps the frozen photo of the scanner screen in memory until it is retaken, used or the screen closes. */
+private class PhotoHolder {
+    var bitmap: Bitmap? = null
+        private set
+    fun set(value: Bitmap?) { bitmap?.takeIf { it !== value }?.recycle(); bitmap = value }
+}
+
+private const val LIVE_HINT = "Barcode oder ISBN ins Bild halten – oder Foto aufnehmen"
+
 @Composable
 @androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -72,67 +89,132 @@ fun BookScannerView(
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
     val barcodeCallback by rememberUpdatedState(onBarcode)
     val textCallback by rememberUpdatedState(onTextConfirmed)
     val shelfCallback by rememberUpdatedState(onShelfConfirmed)
     val oldScriptCallback by rememberUpdatedState(onOldScriptPhoto)
-    var oldScriptOffer by remember { mutableStateOf(false) }
-    val oldScriptRequested = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     val preview = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FIT_CENTER; implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
     var mode by rememberSaveable(initialMode, correction?.groupId) {
         mutableStateOf(if (correction == null) initialMode else ScannerMode.SINGLE_BOOK)
     }
     val selection = remember(correction?.groupId) { ScannerSelection(mode, correction?.groupId) }
     val correctionCallback by rememberUpdatedState(correction?.confirm)
-    var observed by remember(selection) { mutableStateOf("") }
-    var shelf by remember(selection) { mutableStateOf(false) }
-    var hint by remember(selection) { mutableStateOf("Buch ins Bild halten") }
-    var finalizing by remember(selection) { mutableStateOf(false) }
+    val recognizer = remember { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+    val barcodeScanner = remember { BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_EAN_13, Barcode.FORMAT_QR_CODE).build()) }
+    val photoHolder = remember { PhotoHolder() }
+    var photo by remember(selection) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    var reading by remember(selection) { mutableStateOf<PhotoReading?>(null) }
+    var hint by remember(selection) { mutableStateOf(LIVE_HINT) }
+    var busy by remember(selection) { mutableStateOf(false) }
+    var photoJob by remember { mutableStateOf<Job?>(null) }
+    val capture = remember { mutableStateOf<ImageCapture?>(null) }
+    val latestFrame = remember { java.util.concurrent.atomic.AtomicReference<Bitmap?>(null) }
     val close = { selection.close(); onClose() }
     BackHandler(onBack = close)
     DisposableEffect(selection) { onDispose { selection.close() } }
+    DisposableEffect(Unit) {
+        onDispose { photoJob?.cancel(); photoHolder.set(null); latestFrame.getAndSet(null)?.recycle(); barcodeScanner.close(); recognizer.close() }
+    }
+    fun confirmTouch() {
+        view.performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) android.view.HapticFeedbackConstants.CONFIRM else android.view.HapticFeedbackConstants.LONG_PRESS)
+    }
+    fun deliverIsbn(frame: ScanGeneration, isbn: String) {
+        if (selection.current !== frame || !frame.delivered.compareAndSet(false, true)) return
+        confirmTouch()
+        val target = selection.correctionGroupId
+        if (target != null) correctionCallback?.invoke(target, isbn) else barcodeCallback(isbn)
+    }
+    fun retake() {
+        photoJob?.cancel()
+        photo = null; reading = null; busy = false; hint = LIVE_HINT
+        photoHolder.set(null)
+    }
+    fun takePhoto() {
+        val frame = selection.current ?: return
+        if (busy) return
+        busy = true
+        hint = "Foto wird ausgewertet …"
+        photoJob = scope.launch {
+            try {
+                // A full-resolution still; the latest analysis frame is the fallback when no still is possible.
+                val still = capture.value?.let { captureStill(context, it, maxSide = 2560) }
+                    ?: latestFrame.getAndSet(null)
+                if (still == null) { hint = "Foto nicht möglich – bitte erneut versuchen"; return@launch }
+                photoHolder.set(still)
+                photo = still.asImageBitmap()
+                val modeNow = frame.mode
+                val result = withContext(Dispatchers.Default) { readPhoto(still, modeNow, selection.correctionGroupId != null, recognizer, barcodeScanner) }
+                if (selection.current !== frame) return@launch
+                when (result) {
+                    is String -> deliverIsbn(frame, result)
+                    is PhotoReading -> {
+                        reading = result
+                        hint = when {
+                            result.shelfTexts != null -> "${result.shelfTexts.size} Buchrücken erkannt"
+                            result.text.isBlank() -> "Kein lesbarer Text – „Alte Schrift lesen“ oder „Nochmal“"
+                            else -> "Text erkannt – prüfen und suchen"
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                AppLog.add(context, "Foto-Auswertung fehlgeschlagen (${error.javaClass.simpleName})")
+                hint = "Foto konnte nicht gelesen werden – bitte „Nochmal“"
+            } finally { busy = false }
+        }
+    }
+    val current = reading
+    val singleResult = current != null && current.shelfTexts == null
     ScannerLayout(
-        mode = mode, correcting = correction != null, hint = hint, observed = observed,
-        shelf = shelf, finalizing = finalizing, modifier = modifier,
-        oldScriptSlot = onOldScriptPhoto != null && mode == ScannerMode.SINGLE_BOOK && correction == null,
-        oldScriptOffer = oldScriptOffer && onOldScriptPhoto != null,
-        onOldScript = { oldScriptRequested.set(true) },
-        onConfirm = { selection.current?.manualText?.set(foldOcr(observed)) },
-        onModeChange = {
-            if (selection.select(it)) {
-                mode = it
-                observed = ""
-                hint = "Buch ins Bild halten"
-                shelf = false
-                finalizing = false
+        mode = mode, correcting = correction != null, hint = hint,
+        observed = current?.shelfTexts?.joinToString(" · ") ?: current?.text.orEmpty(),
+        shelf = current?.shelfTexts != null, finalizing = busy, modifier = modifier,
+        oldScriptSlot = onOldScriptPhoto != null && mode != ScannerMode.SHELF && correction == null,
+        oldScriptOffer = singleResult && current?.text?.isBlank() == true,
+        hasPhoto = photo != null,
+        onShutter = { if (photo != null) retake() else takePhoto() },
+        onOldScript = {
+            val frame = selection.current
+            val still = photoHolder.bitmap
+            if (frame != null && still != null && frame.delivered.compareAndSet(false, true)) {
+                coverCopy(still)?.let { copy -> oldScriptCallback?.invoke(copy) } ?: frame.delivered.set(false)
             }
         },
-        onClose = close
+        onConfirm = {
+            val frame = selection.current
+            val result = reading
+            val still = photoHolder.bitmap
+            if (frame != null && result != null && frame.delivered.compareAndSet(false, true)) {
+                val target = selection.correctionGroupId
+                when {
+                    target != null -> correctionCallback?.invoke(target, BookIdentity.unambiguousIsbn(result.text) ?: result.text)
+                    result.shelfTexts != null -> {
+                        AppLog.add(context, "Regal-Foto: ${result.shelfTexts.size} Texte")
+                        shelfCallback(result.shelfTexts, result.shelfWarning)
+                    }
+                    else -> {
+                        // Cover confirmation only for a single book in focus, never for shelves or corrections.
+                        val cover = if (still != null && coverEvidenceAllowed(frame.mode, result.singleCover, shelfCorrection = false)) coverCopy(still) else null
+                        textCallback(result.text, cover)
+                    }
+                }
+            }
+        },
+        onModeChange = { if (selection.select(it)) { mode = it; retake() } },
+        onClose = close,
+        photo = photo
     ) { AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize()) }
 
     LaunchedEffect(preview, owner, selection) {
         val executor = Executors.newSingleThreadExecutor()
         val worker = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val barcodeScanner = BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_EAN_13, Barcode.FORMAT_QR_CODE).build())
-        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         var provider: ProcessCameraProvider? = null
         var previewUseCase: Preview? = null
         var analysis: ImageAnalysis? = null
-        var capture: ImageCapture? = null
-        var previousSample: IntArray? = null
         var lastAt = 0L
-        var lastTextAt = 0L
-        var shelfVotes = 0
-        var singleVotes = 0
-        var blankSince: Long? = null
         var lastPrintedIsbn: String? = null
-        var sampleCount = 0
-        var priorGeneration: ScanGeneration? = null
-        var publishKey = ""
-        var publishCount = 0
-        var rotatedPieces = emptyList<OcrPiece>()
-        var tapMismatchAt = -10_000L
-        val stability = RecognitionStability()
         try {
             val future = ProcessCameraProvider.getInstance(context)
             val active = suspendCancellableCoroutine<ProcessCameraProvider> { continuation ->
@@ -148,11 +230,13 @@ fun BookScannerView(
             val analyzer = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .setResolutionSelector(ResolutionSelector.Builder().setResolutionStrategy(ResolutionStrategy(Size(1920, 1440), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build()).build()
             analysis = analyzer
+            // Live analysis only looks for an ISBN: barcode, QR code or printed number, in every mode and in the
+            // whole image. It is light (one barcode and one text pass), so frames follow each other quickly.
             analyzer.setAnalyzer(executor) { proxy ->
                 val frame = selection.current
-                if (!worker.isActive || frame == null || frame.delivered.get() || SystemClock.elapsedRealtime() - lastAt < 400) proxy.close()
+                if (!worker.isActive || frame == null || frame.delivered.get() || photo != null || busy ||
+                    SystemClock.elapsedRealtime() - lastAt < 150) proxy.close()
                 else worker.launch(start = CoroutineStart.ATOMIC) {
-                    var ownedFrame: Bitmap? = null
                     try {
                         ensureActive()
                         lastAt = SystemClock.elapsedRealtime()
@@ -163,209 +247,42 @@ fun BookScannerView(
                         // EAN-13 barcodes and QR codes that carry exactly one ISBN.
                         val isbn = barcodes.mapNotNull { code -> code.rawValue?.let { BookIdentity.canonicalIsbn(it) ?: BookIdentity.unambiguousIsbn(it) } }
                             .distinct().singleOrNull()
-                        if (selection.current !== frame) return@launch
-                        val actualMode = frame.mode
-                        if (frame !== priorGeneration) {
-                            stability.reset()
-                            shelfVotes = 0
-                            singleVotes = 0
-                            blankSince = null
-                            lastPrintedIsbn = null
-                            rotatedPieces = emptyList()
-                            previousSample = null
-                            publishKey = ""
-                            publishCount = 0
-                            sampleCount = 0
-                            lastTextAt = 0
-                            tapMismatchAt = -10_000L
-                            priorGeneration = frame
-                        }
-                        // An ISBN always wins, in every mode: the user is pointing at a barcode or imprint.
-                        if (isbn != null) {
-                            withContext(Dispatchers.Main) {
-                                if (selection.current === frame && frame.delivered.compareAndSet(false, true)) {
-                                    val target = selection.correctionGroupId
-                                    if (target != null) correctionCallback?.invoke(target, isbn) else barcodeCallback(isbn)
-                                }
-                            }
-                            return@launch
-                        }
+                        if (isbn != null) { withContext(Dispatchers.Main) { deliverIsbn(frame, isbn) }; return@launch }
                         val recognized = recognizer.process(input).awaitCompletion()
                         ensureActive()
-                        // A printed ISBN (often small, inside imprint text) is checked in every frame, independent of
-                        // stability and mode; two consecutive frames with the same checksum-valid number deliver it.
-                        val printedIsbn = BookIdentity.unambiguousIsbn(recognized.text)
-                        val confirmedPrinted = printedIsbn != null && printedIsbn == lastPrintedIsbn
-                        lastPrintedIsbn = printedIsbn
-                        if (confirmedPrinted) {
-                            withContext(Dispatchers.Main) {
-                                if (selection.current === frame && frame.delivered.compareAndSet(false, true)) {
-                                    val target = selection.correctionGroupId
-                                    if (target != null) correctionCallback?.invoke(target, printedIsbn!!) else barcodeCallback(printedIsbn!!)
-                                }
-                            }
-                            return@launch
+                        // A printed ISBN (often small, inside imprint text): two consecutive frames with the same
+                        // checksum-valid number deliver it, no waiting for a steady image.
+                        val printed = BookIdentity.unambiguousIsbn(recognized.text)
+                        val confirmed = printed != null && printed == lastPrintedIsbn
+                        lastPrintedIsbn = printed
+                        if (confirmed) { withContext(Dispatchers.Main) { deliverIsbn(frame, printed!!) }; return@launch }
+                        // Keep the newest frame as a fallback picture when the camera cannot take a still.
+                        if (capture.value == null) {
+                            val raw = proxy.toBitmap()
+                            val upright = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, Matrix().apply { postRotate(proxy.imageInfo.rotationDegrees.toFloat()) }, true)
+                            if (upright !== raw) raw.recycle()
+                            latestFrame.getAndSet(upright)?.recycle()
                         }
-                        val raw = proxy.toBitmap()
-                        val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, Matrix().apply { postRotate(proxy.imageInfo.rotationDegrees.toFloat()) }, true)
-                        if (raw !== rotated) raw.recycle()
-                        val scale = minOf(1f, 1920f / maxOf(rotated.width, rotated.height))
-                        val image = if (scale < 1f) Bitmap.createScaledBitmap(rotated, (rotated.width * scale).toInt(), (rotated.height * scale).toInt(), true) else rotated
-                        if (image !== rotated) rotated.recycle()
-                        ownedFrame = image
-                        val width = if (proxy.imageInfo.rotationDegrees % 180 == 0) proxy.width else proxy.height
-                        val height = if (proxy.imageInfo.rotationDegrees % 180 == 0) proxy.height else proxy.width
-                        val sample = imageSample(image)
-                        val difference = previousSample?.let { old -> frameDifference(old, sample) } ?: 255.0
-                        previousSample = sample
-                        if (difference >= STEADY_DIFFERENCE) rotatedPieces = emptyList()
-                        if (sampleCount % 3 == 0 && (actualMode == ScannerMode.SHELF || actualMode == ScannerMode.AUTOMATIC || recognized.text.length < 12)) {
-                            val extra = mutableListOf<OcrPiece>()
-                            for (degrees in listOf(90, 270)) {
-                                val result = recognizer.process(InputImage.fromBitmap(image, degrees)).awaitCompletion()
-                                ensureActive()
-                                extra += result.toPieces().map { piece -> unrotatePiece(piece, degrees, image.width, image.height) }
-                            }
-                            rotatedPieces = extra
-                        }
-                        val nativePieces = recognized.toPieces().map { p -> p.copy(left = p.left * image.width / width, right = p.right * image.width / width, top = p.top * image.height / height, bottom = p.bottom * image.height / height) }
-                        val pieces = (nativePieces + rotatedPieces).fold(mutableListOf<OcrPiece>()) { acc, piece ->
-                            val duplicate = acc.any { old -> foldOcr(old.text) == foldOcr(piece.text) && abs(old.x - piece.x) < minOf(old.width, piece.width) * .5f && abs(old.y - piece.y) < minOf(old.height, piece.height) * .5f }
-                            if (!duplicate) acc += piece
-                            acc
-                        }
-                        val groups = groupSpines(pieces, image.width, image.height)
-                        val looksShelf = groups.size >= 3 && groups.count { group -> group.any { abs(it.angle % 180) in 55f..125f } } >= 2
-                        shelfVotes = (shelfVotes + if (looksShelf) 1 else -1).coerceIn(-4, 4)
-                        // Positive evidence of one book: few horizontal text groups, over consecutive frames.
-                        val looksSingle = groups.size in 1..2 && groups.none { group -> group.any { abs(it.angle % 180) in 55f..125f } }
-                        singleVotes = if (looksSingle && difference < STEADY_DIFFERENCE) singleVotes + 1 else 0
-                        val isShelf = actualMode == ScannerMode.SHELF || actualMode == ScannerMode.AUTOMATIC && shelfVotes >= 3
-                        // Publisher and fragment filtering only applies to shelves: a single book whose
-                        // readable text is just "ISBN 978…" must still reach the ISBN recognition.
-                        val found = groups.map(::spineText).filter { if (isShelf) isUsefulSpineText(it) else it.isNotBlank() }
-                        val text = if (isShelf) found.joinToString("\n") else found.joinToString("\n").take(2_000)
-                        val edges = sample.indices.filter { it % 64 in 1..62 && it / 64 in 1..62 }
-                            .map { abs(4 * sample[it] - sample[it-1] - sample[it+1] - sample[it-64] - sample[it+64]) }.average()
-                        // Shelf texts of many spines vary slightly between frames; require less overlap there.
-                        stability.minSimilarity = if (isShelf) .70f else .90f
-                        val steady = difference < STEADY_DIFFERENCE
-                        val ready = stability.observe(text, lastAt, steady, edges > 2.0)
-                        val currentKey = foldOcr(text)
-                        // Show (and allow manual reading of) text once two frames roughly agree.
-                        if (currentKey == publishKey || isShelf && wordOverlap(currentKey, publishKey) >= .5f) publishCount++ else publishCount = 1
-                        publishKey = currentKey
-                        val shouldPublish = text.isNotBlank() && publishCount >= 2
-                        // A steady, sharp image without any readable text: offer the old-script reader in Buch mode.
-                        blankSince = if (text.isBlank() && steady && edges > 2.0) (blankSince ?: lastAt) else null
-                        val offerOldScript = de.buchradar.app.fraktur.FrakturFallback.offerInCamera(actualMode,
-                            selection.correctionGroupId != null, blankSince?.let { lastAt - it })
-                        if (!offerOldScript) oldScriptRequested.set(false)
-                        if (offerOldScript && oldScriptRequested.getAndSet(false) && frame.delivered.compareAndSet(false, true)) {
-                            var photo = coverCopy(image)
-                            try {
-                                withContext(Dispatchers.Main) {
-                                    val handed = photo
-                                    if (selection.current === frame && handed != null) { photo = null; oldScriptCallback?.invoke(handed) }
-                                }
-                            } finally { photo?.recycle() }
-                            return@launch
-                        }
-                        sampleCount++
-                        if (sampleCount % 10 == 0) AppLog.add(context, "Kamera: ${width}×$height, ${groups.size} Textregionen, Bewegung=${difference.toInt()}, Konturen=${edges.toInt()}")
                         withContext(Dispatchers.Main) {
-                            if (selection.current !== frame || frame.delivered.get()) return@withContext
-                            oldScriptOffer = offerOldScript
-                            if (shouldPublish || ready) {
-                                shelf = isShelf
-                                observed = text
-                                lastTextAt = lastAt
-                            } else if (lastAt - lastTextAt > 2_000) {
-                                observed = ""
-                            }
-                            hint = when {
-                                lastAt - tapMismatchAt < 2_500 -> "Bild hat sich verändert – bitte erneut tippen"
-                                text.isBlank() -> "Näher heran – noch kein lesbarer Text"
-                                edges <= 2.0 -> "Text noch unscharf – bitte neu ausrichten"
-                                !steady -> "Noch ruhig halten"
-                                isShelf -> "${found.size} Buchrücken – ruhig halten"
-                                else -> "Text erkannt – Suche startet bei ruhigem Bild"
-                            }
-                        }
-                        // A tap confirms the text on screen; if the camera moved on since, ask again instead of
-                        // searching for text the user never saw.
-                        if (selection.current !== frame) return@launch
-                        val manualKey = frame.manualText.getAndSet(null)
-                        val manualMatches = manualKey != null && wordOverlap(currentKey, manualKey) >= if (isShelf) .5f else .6f
-                        if (manualKey != null && !manualMatches && !ready) {
-                            tapMismatchAt = lastAt
-                            withContext(Dispatchers.Main) {
-                                if (selection.current === frame) hint = "Bild hat sich verändert – bitte erneut tippen"
-                            }
-                        }
-                        if (text.isNotBlank() && (ready || manualMatches) && frame.delivered.compareAndSet(false, true)) {
-                            val activeFrame = withContext(Dispatchers.Main) {
-                                if (selection.current !== frame) return@withContext false
-                                finalizing = true
-                                if (isShelf) hint = "Buchrücken werden getrennt gelesen – einen Moment …"
-                                true
-                            }
-                            if (!activeFrame) return@launch
-                            val separated = if (isShelf) readShelfWithStill(context, capture, image, pieces, recognizer) else null
-                            // Cover confirmation only for a single book in focus, never for shelves or corrections.
-                            // The copy is made here on the worker; whoever does not hand it over recycles it.
-                            val coverAllowed = !isShelf && coverEvidenceAllowed(actualMode, detectedSingleCover = singleVotes >= 2,
-                                shelfCorrection = selection.correctionGroupId != null)
-                            var cover = if (coverAllowed) coverCopy(image) else null
-                            try {
-                            ensureActive()
-                            withContext(Dispatchers.Main) {
-                                if (selection.current !== frame) return@withContext
-                                val target = selection.correctionGroupId
-                                if (target != null) correctionCallback?.invoke(target, BookIdentity.unambiguousIsbn(text) ?: text)
-                                else if (isShelf) {
-                                    val selected = separated?.texts?.filter(::isUsefulSpineText)?.takeIf { it.isNotEmpty() } ?: found
-                                    val warning = when {
-                                        separated == null -> "Buchgrenzen waren nicht eindeutig. Bitte die vorgeschlagenen Gruppen prüfen."
-                                        separated.exhausted -> "Nicht alle Rücken konnten vollständig gelesen werden. Fehlende Bücher bitte näher scannen."
-                                        separated.texts.size < separated.regions -> "${separated.regions - separated.texts.size} Bildbereiche waren nicht lesbar. Fehlende Bücher bitte näher scannen."
-                                        else -> null
-                                    }
-                                    AppLog.add(context, "Regal: ${separated?.regions ?: 0} Bildregionen, ${selected.size} Texte, Zeitlimit=${separated?.exhausted ?: false}")
-                                    shelfCallback(selected, warning)
-                                } else {
-                                    val handed = cover; cover = null
-                                    textCallback(text, handed)
-                                }
-                            }
-                            } finally { cover?.recycle() }
+                            if (selection.current === frame && photo == null && !busy)
+                                hint = if (printed != null) "ISBN erkannt – kurz ruhig halten" else LIVE_HINT
                         }
                     } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (error: Exception) {
-                        AppLog.add(context, "Kameraanalyse fehlgeschlagen (${error.javaClass.simpleName})")
-                        frame.delivered.set(false)
-                        withContext(Dispatchers.Main) {
-                            if (selection.current === frame) {
-                                finalizing = false
-                                hint = "Erkennung unterbrochen – bitte erneut ausrichten"
-                            }
-                        }
-                    } finally { ownedFrame?.recycle(); proxy.close() }
+                    catch (error: Exception) { AppLog.add(context, "Kameraanalyse fehlgeschlagen (${error.javaClass.simpleName})") }
+                    finally { proxy.close() }
                 }
             }
             withContext(Dispatchers.Main.immediate) {
                 active.unbindAll()
-                // FIT_CENTER exposes the full analysis region; share a viewport when it is ready.
                 fun group(still: ImageCapture?) = UseCaseGroup.Builder().addUseCase(cameraPreview).addUseCase(analyzer)
                     .apply { still?.let { addUseCase(it) }; preview.viewPort?.let { setViewPort(it) } }.build()
-                // A still image gives shelf reading more pixels than the analysis stream.
                 val still = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                     .setResolutionSelector(ResolutionSelector.Builder().setResolutionStrategy(ResolutionStrategy(Size(2592, 1944), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build()).build()
                 try {
                     active.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, group(still))
-                    capture = still
+                    capture.value = still
                 } catch (unsupported: IllegalArgumentException) {
-                    AppLog.add(context, "Kamera: kein zusätzliches Foto möglich, Regal nutzt Vorschaubild")
+                    AppLog.add(context, "Kamera: kein zusätzliches Foto möglich, Foto nutzt Vorschaubild")
                     active.unbindAll()
                     active.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, group(null))
                 }
@@ -377,32 +294,84 @@ fun BookScannerView(
             analysis?.clearAnalyzer()
             worker.cancel()
             withContext(NonCancellable) { worker.coroutineContext[Job]?.join() }
-            // An earlier screen may finish cleanup after the next scanner has already bound.
             withContext(NonCancellable + Dispatchers.Main.immediate) {
-                provider?.unbind(*listOfNotNull(previewUseCase, analysis, capture).toTypedArray())
+                provider?.unbind(*listOfNotNull(previewUseCase, analysis, capture.value).toTypedArray())
+                capture.value = null
             }
-            barcodeScanner.close(); recognizer.close(); executor.shutdown()
+            executor.shutdown()
         }
     }
 }
 
-class ShelfScanCorrection(val groupId: String, val confirm: (String, String) -> Unit)
+/**
+ * Reads one still photo: an ISBN (barcode, QR code or printed) wins and is returned as String; otherwise the
+ * text in all orientations decides between one book and a shelf (Automatik), and a shelf is split into spines.
+ */
+internal suspend fun readPhoto(still: Bitmap, mode: ScannerMode, correcting: Boolean,
+                               recognizer: com.google.mlkit.vision.text.TextRecognizer,
+                               barcodeScanner: com.google.mlkit.vision.barcode.BarcodeScanner): Any {
+    val upright = InputImage.fromBitmap(still, 0)
+    barcodeScanner.process(upright).awaitCompletion()
+        .mapNotNull { code -> code.rawValue?.let { BookIdentity.canonicalIsbn(it) ?: BookIdentity.unambiguousIsbn(it) } }
+        .distinct().singleOrNull()?.let { return it }
+    val recognized = recognizer.process(upright).awaitCompletion()
+    BookIdentity.unambiguousIsbn(recognized.text)?.let { return it }
+    val pieces = mutableListOf<OcrPiece>()
+    for (piece in recognized.toPieces() + listOf(90, 270).flatMap { degrees ->
+        recognizer.process(InputImage.fromBitmap(still, degrees)).awaitCompletion().toPieces()
+            .map { unrotatePiece(it, degrees, still.width, still.height) }
+    }) {
+        val duplicate = pieces.any { old -> foldOcr(old.text) == foldOcr(piece.text) && abs(old.x - piece.x) < minOf(old.width, piece.width) * .5f && abs(old.y - piece.y) < minOf(old.height, piece.height) * .5f }
+        if (!duplicate) pieces += piece
+    }
+    val groups = groupSpines(pieces, still.width, still.height)
+    val vertical = { group: List<OcrPiece> -> group.any { abs(it.angle % 180) in 55f..125f } }
+    val looksShelf = groups.size >= 3 && groups.count(vertical) >= 2
+    val isShelf = !correcting && (mode == ScannerMode.SHELF || mode == ScannerMode.AUTOMATIC && looksShelf)
+    if (isShelf) {
+        val separated = readShelfRegions(still, recognizer, protectedPieces = pieces)
+        val found = groups.map(::spineText).filter(::isUsefulSpineText)
+        val texts = separated?.texts?.filter(::isUsefulSpineText)?.takeIf { it.isNotEmpty() } ?: found
+        val warning = when {
+            separated == null -> "Buchgrenzen waren nicht eindeutig. Bitte die vorgeschlagenen Gruppen prüfen."
+            separated.exhausted -> "Nicht alle Rücken konnten vollständig gelesen werden. Fehlende Bücher bitte näher scannen."
+            separated.texts.size < separated.regions -> "${separated.regions - separated.texts.size} Bildbereiche waren nicht lesbar. Fehlende Bücher bitte näher scannen."
+            else -> null
+        }
+        return PhotoReading("", texts, warning, singleCover = false)
+    }
+    val text = groups.map(::spineText).filter(String::isNotBlank).joinToString("\n").take(2_000)
+    // Positive evidence of one book: a few horizontal text groups.
+    val singleCover = groups.size in 1..2 && groups.none(vertical)
+    return PhotoReading(text, null, null, singleCover)
+}
 
 @Composable
 internal fun ScannerLayout(
     mode: ScannerMode, correcting: Boolean, hint: String, observed: String, shelf: Boolean,
     finalizing: Boolean, onConfirm: () -> Unit, onModeChange: (ScannerMode) -> Unit, onClose: () -> Unit,
     modifier: Modifier = Modifier, panelModifier: Modifier = Modifier, oldScriptSlot: Boolean = false,
-    oldScriptOffer: Boolean = false, onOldScript: () -> Unit = {}, preview: @Composable () -> Unit
+    oldScriptOffer: Boolean = false, onOldScript: () -> Unit = {}, hasPhoto: Boolean = false, onShutter: () -> Unit = {},
+    photo: androidx.compose.ui.graphics.ImageBitmap? = null, preview: @Composable () -> Unit
 ) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).safeDrawingPadding().background(Color.Black)) {
-        // Large fonts need a little more room so the mode bar stays visible; the preview stays at least as large as before.
         val panelLimit = maxHeight * if (LocalConfiguration.current.fontScale >= 1.3f) .45f else .4f
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.fillMaxWidth().weight(1f)) { preview() }
-            // The panel's content has a fixed structure (hint 2 lines, text 3 lines, one button row, mode bar), so its
-            // height never changes with recognised text and the preview keeps its size; capped for small windows.
+            // Preview (or the frozen photo) fills the width, centred, top-aligned; the shutter floats on it,
+            // so the panel below keeps its size and nothing shifts.
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                preview()
+                if (photo != null) androidx.compose.foundation.Image(photo, contentDescription = "Aufgenommenes Foto",
+                    modifier = Modifier.fillMaxSize().background(Color.Black),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit, alignment = Alignment.TopCenter)
+                FilledTonalButton(onClick = onShutter, enabled = !finalizing || hasPhoto,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).heightIn(min = de.buchradar.app.ui.ImportantButtonHeight)) {
+                    if (hasPhoto) Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
+                    else Icon(androidx.compose.ui.res.painterResource(de.buchradar.app.R.drawable.ic_camera), contentDescription = null, modifier = Modifier.size(20.dp))
+                    Text(if (hasPhoto) "Nochmal" else "Foto aufnehmen", modifier = Modifier.padding(start = 8.dp))
+                }
+            }
             Box(Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(max = panelLimit).padding(8.dp)) {
                 Surface(modifier = panelModifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -420,22 +389,19 @@ internal fun ScannerLayout(
                                     disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                                     disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
                                 )) {
-                                Text(if (finalizing) "Buchrücken werden gelesen …" else if (shelf) "Buchrücken jetzt lesen" else "Jetzt suchen",
+                                Text(if (shelf) "Buchrücken suchen" else "Jetzt suchen",
                                     textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                             }
                         }
-                        // In Buch mode a fixed slot for "Alte Schrift lesen" is always reserved (disabled until a steady
-                        // image shows no readable text), so nothing ever shifts under the user's finger.
+                        // A fixed slot for "Alte Schrift lesen" outside Regal mode, disabled until a photo shows no
+                        // readable text, so nothing ever shifts under the user's finger.
                         if (oldScriptSlot) {
-                            val oldScriptButton: @Composable (Modifier) -> Unit = { mod ->
-                                OutlinedButton(onClick = onOldScript, enabled = oldScriptOffer && !finalizing && observed.isBlank(),
-                                    modifier = mod.heightIn(min = ActionButtonHeight)) {
+                            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                searchButton(Modifier.weight(1f).fillMaxHeight())
+                                OutlinedButton(onClick = onOldScript, enabled = oldScriptOffer && !finalizing,
+                                    modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = ActionButtonHeight)) {
                                     Text("Alte Schrift lesen", textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                                 }
-                            }
-                            // One row at every font size: labels may wrap, but the panel stays compact so the preview keeps its size.
-                            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                searchButton(Modifier.weight(1f).fillMaxHeight()); oldScriptButton(Modifier.weight(1f).fillMaxHeight())
                             }
                         } else searchButton(Modifier.fillMaxWidth())
                         ScannerModeBar(mode, onModeChange, !finalizing && !correcting, onClose)
@@ -470,32 +436,6 @@ private fun ScannerModeBar(mode: ScannerMode, onModeChange: (ScannerMode) -> Uni
             Icon(Icons.Filled.Close, contentDescription = "Kamera schließen")
         }
     }
-}
-
-/**
- * Reads shelf regions from a fresh still image when its framing matches the analysed frame;
- * otherwise, or if capturing fails or takes too long, from the analysed frame itself.
- */
-private suspend fun readShelfWithStill(context: android.content.Context, capture: ImageCapture?, frame: Bitmap,
-    pieces: List<OcrPiece>, recognizer: com.google.mlkit.vision.text.TextRecognizer): ShelfImageResult? {
-    val still = capture?.let { captureStill(context, it, maxSide = 2560) }
-    // Same framing is not enough: the picture is taken after the analysed frame, so the camera may
-    // have moved. Only use it when its content still matches the frame the text positions come from.
-    val sameScene = still != null && still.width > frame.width &&
-        abs(still.width.toFloat() / still.height - frame.width.toFloat() / frame.height) <= .02f * frame.width / frame.height &&
-        frameDifference(imageSample(frame), imageSample(still)).also { AppLog.add(context, "Regal: Foto-Abweichung ${it.toInt()}") } < STILL_MATCH_DIFFERENCE
-    if (!sameScene) {
-        still?.recycle()
-        return readShelfRegions(frame, recognizer, protectedPieces = pieces)
-    }
-    still!!
-    return try {
-        val f = still.width.toFloat() / frame.width
-        AppLog.add(context, "Regal: Foto ${still.width}×${still.height} statt ${frame.width}×${frame.height}")
-        readShelfRegions(still, recognizer, protectedPieces = pieces.map { p ->
-            p.copy(left = p.left * f, top = p.top * f, right = p.right * f, bottom = p.bottom * f)
-        })
-    } finally { still.recycle() }
 }
 
 /** Takes one picture, upright and scaled to [maxSide]; null on error or after four seconds. */
