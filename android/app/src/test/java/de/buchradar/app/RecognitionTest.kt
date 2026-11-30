@@ -5,39 +5,6 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RecognitionTest {
-    @Test fun steadyButUnreadableDoesNotTrigger() {
-        val rule = RecognitionStability()
-        repeat(20) { assertFalse(rule.observe("Victor Hugo Notre Dame", it * 500L, true, false)) }
-    }
-    @Test fun readableStableTextTriggersAfterDwell() {
-        val rule = RecognitionStability()
-        repeat(5) { assertFalse(rule.observe("Victor Hugo Notre Dame", it * 500L, true, true)) }
-        assertTrue(rule.observe("Victor Hugo Notre Dame", 2500L, true, true))
-    }
-    @Test fun changingSceneResetsDwell() {
-        val rule = RecognitionStability()
-        repeat(5) { rule.observe("Victor Hugo Notre Dame", it * 500L, true, true) }
-        assertFalse(rule.observe("Thomas Mann Zauberberg", 2500, true, true))
-    }
-    @Test fun shelfToleranceAcceptsSmallOcrVariation() {
-        val strict = RecognitionStability()
-        val shelf = RecognitionStability().apply { minSimilarity = .70f }
-        val frames = listOf("Hugo Notre Dame Mann Zauberberg Fontane", "Hugo Notre Dame Mann Zauberberg Fontano")
-        var strictReady = false; var shelfReady = false
-        repeat(6) { i ->
-            strictReady = strict.observe(frames[i % 2], i * 500L, true, true) || strictReady
-            shelfReady = shelf.observe(frames[i % 2], i * 500L, true, true) || shelfReady
-        }
-        assertFalse(strictReady)
-        assertTrue(shelfReady)
-    }
-    @Test fun brightnessFlickerIsNotMovement() {
-        val base = IntArray(4096) { (it * 37) % 200 }
-        val brighter = IntArray(4096) { base[it] + 20 }
-        val shifted = IntArray(4096) { base[(it + 1) % 4096] }
-        assertTrue(frameDifference(base, brighter) < 1.0)
-        assertTrue(frameDifference(base, shifted) > 12.0)
-    }
     @Test fun publisherAndFragmentGroupsAreNotBooks() {
         assertFalse(isUsefulSpineText("Hanser"))
         assertFalse(isUsefulSpineText("dty !"))

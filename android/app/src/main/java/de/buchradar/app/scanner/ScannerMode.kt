@@ -12,7 +12,6 @@ fun coverEvidenceAllowed(mode: ScannerMode, detectedSingleCover: Boolean, shelfC
 
 /** Each mode selection owns its manual tap and delivery flag, even after switching back to the same mode. */
 internal class ScanGeneration(val mode: ScannerMode) {
-    val manualText = java.util.concurrent.atomic.AtomicReference<String?>(null)
     val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
 }
 

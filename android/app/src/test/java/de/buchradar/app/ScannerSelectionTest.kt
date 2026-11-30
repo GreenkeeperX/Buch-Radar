@@ -6,15 +6,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ScannerSelectionTest {
-    @Test fun switchingAwayAndBackInvalidatesFramesAndManualRequests() {
+    @Test fun switchingAwayAndBackInvalidatesFrames() {
         val selection = ScannerSelection(ScannerMode.SINGLE_BOOK, null)
         val previous = requireNotNull(selection.current)
-        previous.manualText.set("alter Text")
         assertTrue(selection.select(ScannerMode.SHELF))
         assertTrue(selection.select(ScannerMode.SINGLE_BOOK))
         val next = requireNotNull(selection.current)
         assertNotSame(previous, next)
-        assertNull(next.manualText.get())
         previous.delivered.set(true)
         assertFalse(next.delivered.get())
         selection.close()

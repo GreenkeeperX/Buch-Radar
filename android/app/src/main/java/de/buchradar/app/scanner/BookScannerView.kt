@@ -289,6 +289,7 @@ fun BookScannerView(
         var analysis: ImageAnalysis? = null
         var lastAt = 0L
         val printedWindow = ArrayDeque<String?>()
+        val openedAt = SystemClock.elapsedRealtime()
         var gateGeneration: ScanGeneration? = null
         try {
             val future = ProcessCameraProvider.getInstance(context)
@@ -309,8 +310,13 @@ fun BookScannerView(
             // whole image. It is light (one barcode and one text pass), so frames follow each other quickly.
             analyzer.setAnalyzer(executor) { proxy ->
                 val frame = selection.current
+                // Battery and heat: full pace for the first 90 s, then one frame per second; also slower when warm.
+                val nowMs = SystemClock.elapsedRealtime()
+                val warm = android.os.Build.VERSION.SDK_INT >= 29 &&
+                    (context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: 0) >= android.os.PowerManager.THERMAL_STATUS_MODERATE
+                val interval = if (warm || nowMs - openedAt > 90_000) 1_000L else 150L
                 if (!worker.isActive || frame == null || frame.delivered.get() || photo != null || busy ||
-                    SystemClock.elapsedRealtime() - lastAt < 150) proxy.close()
+                    nowMs - lastAt < interval) proxy.close()
                 else worker.launch(start = CoroutineStart.ATOMIC) {
                     try {
                         ensureActive()
@@ -557,29 +563,6 @@ private suspend fun captureStill(context: android.content.Context, capture: Imag
         } finally { proxy.close() }
     }
 
-/**
- * Mean brightness change per sample (0–255) still counted as a steady image. 8 was too strict
- * for a hand-held phone (and for screens, which flicker); 12 still rejects real movement.
- */
-private const val STEADY_DIFFERENCE = 12
-/** Still picture and analysis frame differ in exposure and processing, so allow twice the steady motion. */
-private const val STILL_MATCH_DIFFERENCE = 24
-
-/**
- * Mean per-sample change after removing the overall brightness shift, so exposure changes and
- * screen flicker do not count as movement; shifting content still does.
- */
-internal fun frameDifference(old: IntArray, new: IntArray): Double {
-    val shift = (new.sum() - old.sum()).toDouble() / old.size
-    return old.indices.sumOf { abs(new[it] - old[it] - shift) } / old.size
-}
-
-private fun wordOverlap(a: String, b: String): Float {
-    if (a.isBlank() || b.isBlank()) return 0f
-    val x = a.split(' ').toSet(); val y = b.split(' ').toSet()
-    return x.intersect(y).size.toFloat() / x.union(y).size
-}
-
 /** Keep ImageProxy alive until ML Kit is finished, even when the screen closes. */
 internal suspend fun <T> Task<T>.awaitCompletion(): T = withContext(NonCancellable) {
     suspendCoroutine { continuation -> addOnCompleteListener { task ->
@@ -590,14 +573,6 @@ internal suspend fun <T> Task<T>.awaitCompletion(): T = withContext(NonCancellab
 
 internal fun Text.toPieces(): List<OcrPiece> = textBlocks.flatMap { it.lines }.mapNotNull { line ->
     line.boundingBox?.let { box -> OcrPiece(line.text, box.left.toFloat(), box.top.toFloat(), box.right.toFloat(), box.bottom.toFloat(), line.angle) }
-}
-
-private fun imageSample(bitmap: Bitmap): IntArray {
-    val small = Bitmap.createScaledBitmap(bitmap, 64, 64, true)
-    return IntArray(4096) { index ->
-        val color = small.getPixel(index % 64, index / 64)
-        (android.graphics.Color.red(color) * 299 + android.graphics.Color.green(color) * 587 + android.graphics.Color.blue(color) * 114) / 1000
-    }.also { if (small !== bitmap) small.recycle() }
 }
 
 internal fun unrotatePiece(piece: OcrPiece, degrees: Int, width: Int, height: Int): OcrPiece {

@@ -35,7 +35,7 @@ class ScannerLifecycleTest {
                 ui.onAllNodesWithContentDescription("Kamera schließen").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
             }
             ui.waitUntil(20_000) {
-                delivered.value || ui.onAllNodesWithText("Buch ins Bild halten").fetchSemanticsNodes(atLeastOneRootRequired = false).isEmpty()
+                delivered.value || ui.onAllNodesWithText("Barcode oder ISBN zeigen").fetchSemanticsNodes(atLeastOneRootRequired = false).isEmpty()
             }
             ui.onNodeWithText("Kamera konnte nicht gestartet werden").assertDoesNotExist()
             ui.onNodeWithText("Erkennung unterbrochen – bitte erneut ausrichten").assertDoesNotExist()
