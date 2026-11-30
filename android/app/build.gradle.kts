@@ -17,8 +17,10 @@ val googleBooksKey = providers.environmentVariable("GOOGLE_BOOKS_API_KEY").orNul
 // eBay price hint (Browse API): private builds only; empty values switch the feature off completely.
 val ebayAppId = providers.environmentVariable("EBAY_APP_ID").orNull ?: localSettings.getProperty("ebay.appId", "")
 val ebayCertId = providers.environmentVariable("EBAY_CERT_ID").orNull ?: localSettings.getProperty("ebay.certId", "")
-if (momoxToken.isNotBlank() || googleBooksKey.isNotBlank() || ebayAppId.isNotBlank())
-    logger.lifecycle("Hinweis: Dieser Build enthält private Zugangswerte (Momox/Google Books). Die APK nicht weitergeben oder veröffentlichen.")
+// booklooker REST API key: private builds only; it can also be entered on the device under Zugänge.
+val booklookerKey = providers.environmentVariable("BOOKLOOKER_API_KEY").orNull ?: localSettings.getProperty("booklooker.apiKey", "")
+if (momoxToken.isNotBlank() || googleBooksKey.isNotBlank() || ebayAppId.isNotBlank() || booklookerKey.isNotBlank())
+    logger.lifecycle("Hinweis: Dieser Build enthält private Zugangswerte (Momox/Google Books/eBay/booklooker). Die APK nicht weitergeben oder veröffentlichen.")
 
 android {
     namespace = "de.buchradar.app"
@@ -32,6 +34,7 @@ android {
         buildConfigField("String", "MOMOX_API_TOKEN", "\"${momoxToken.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField("String", "GOOGLE_BOOKS_API_KEY", "\"${googleBooksKey.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField("String", "EBAY_APP_ID", "\"${ebayAppId.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+        buildConfigField("String", "BOOKLOOKER_API_KEY", "\"${booklookerKey.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField("String", "EBAY_CERT_ID", "\"${ebayCertId.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // OpenCV (cover confirmation) ships large native libraries per ABI; the app targets phones only.

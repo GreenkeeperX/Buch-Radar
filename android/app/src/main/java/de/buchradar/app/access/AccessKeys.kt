@@ -17,7 +17,7 @@ enum class Access(val prefKey: String, val label: String, internal val buildValu
     GOOGLE_BOOKS("google_books", "Google-Books-Schlüssel", { BuildConfig.GOOGLE_BOOKS_API_KEY }),
     EBAY_APP_ID("ebay_app_id", "eBay App ID", { BuildConfig.EBAY_APP_ID }),
     EBAY_CERT_ID("ebay_cert_id", "eBay Cert ID", { BuildConfig.EBAY_CERT_ID }),
-    BOOKLOOKER("booklooker", "booklooker API-Key", { "" }),
+    BOOKLOOKER("booklooker", "booklooker API-Key", { BuildConfig.BOOKLOOKER_API_KEY }),
 }
 
 fun Access.buildValueSet(): Boolean = buildValue().isNotBlank()
