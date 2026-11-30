@@ -153,7 +153,7 @@ internal fun MomoxActionRow(lastCheckedAt: Long?, errors: Int, canCheck: Boolean
 }
 
 @Composable
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 internal fun BookCard(
     book: BookEntity,
     selectionMode: Boolean,
@@ -194,16 +194,18 @@ internal fun BookCard(
                     style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MomoxStatusPill(book)
+                // Wraps whole items to the next line at large font sizes instead of breaking words.
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val centred = Modifier.align(Alignment.CenterVertically)
+                    Box(centred) { MomoxStatusPill(book) }
                     // Short, in normal type behind the price; symbol and words, not colour alone.
-                    if (!isSold && best != null && BookListQuery.offeredCents(book) != null) BestPriceMark(best)
-                    if (!isSold && elsewhere != null) Text(elsewhere, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
-                    if (checkQueued) Text("wird geprüft …", style = MaterialTheme.typography.labelLarge, color = scheme.primary)
+                    if (!isSold && best != null && BookListQuery.offeredCents(book) != null) Box(centred) { BestPriceMark(best) }
+                    if (!isSold && elsewhere != null) Text(elsewhere, centred, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
+                    if (checkQueued) Text("wird geprüft …", centred, style = MaterialTheme.typography.labelLarge, color = scheme.primary)
                     // Direct check only where it is useful: never checked or the last attempt failed.
                     else if (!isSold && !selectionMode && book.isbn.isNotBlank() && (book.lastCheckedAt == null || book.lastAttemptStatus == "ERROR"))
                         TextButton(onClick = onMomoxCheck, contentPadding = PaddingValues(horizontal = 8.dp),
-                            modifier = Modifier.semantics { contentDescription = "${book.title ?: "Buch"} bei Momox prüfen" }) { Text("Prüfen") }
+                            modifier = centred.semantics { contentDescription = "${book.title ?: "Buch"} bei Momox prüfen" }) { Text("Prüfen") }
                 }
                 when {
                     book.lastAttemptStatus == "ERROR" -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
