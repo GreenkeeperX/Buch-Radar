@@ -24,9 +24,9 @@ import java.util.concurrent.TimeUnit
 object BooklookerRefresh {
     private const val WORK_NAME = "booklooker-refresh"
 
-    /** Setting for the unofficial buy-back comparison (rebuy); on unless switched off in the settings. */
+    /** Opt-in setting for the unofficial buy-back comparison (rebuy); off until switched on in the settings. */
     fun otherBuyers(context: Context): Boolean =
-        context.applicationContext.getSharedPreferences("buchradar_settings", Context.MODE_PRIVATE).getBoolean("other_buyers", true)
+        context.applicationContext.getSharedPreferences("buchradar_settings", Context.MODE_PRIVATE).getBoolean("other_buyers", false)
 
     fun schedule(context: Context) {
         AccessKeys.init(context)
