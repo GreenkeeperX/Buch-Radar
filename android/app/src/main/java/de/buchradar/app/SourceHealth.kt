@@ -1,0 +1,58 @@
+package de.buchradar.app
+
+import android.content.Context
+import retrofit2.HttpException
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+
+/** Last real request per price source, for the Diagnose page. Stored with the diagnostics (excluded from backups). */
+object SourceHealth {
+    data class State(val attemptAt: Long?, val successAt: Long?, val failure: String?)
+
+    val SOURCES = listOf("momox" to "Momox", "ebay" to "eBay")
+    private const val PREFS = "buchradar_diagnostics"
+
+    /** Short failure kind without any request detail. */
+    fun kind(error: Throwable): String = when (error) {
+        is HttpException -> kindOfHttp(error.code())
+        is SocketTimeoutException -> "Zeitüberschreitung"
+        is UnknownHostException -> "keine Verbindung"
+        is IOException -> "keine Verbindung"
+        else -> error.message?.take(120) ?: error.javaClass.simpleName
+    }
+
+    fun kindOfHttp(code: Int): String = when (code) {
+        401, 403 -> "Zugang abgelehnt (HTTP $code)"
+        404 -> "nicht gefunden (HTTP 404)"
+        429 -> "zu viele Anfragen (HTTP 429)"
+        in 500..599 -> "Störung beim Anbieter (HTTP $code)"
+        else -> "HTTP $code"
+    }
+
+    fun success(context: Context, source: String, at: Long = System.currentTimeMillis()) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong("source_${source}_attempt", at).putLong("source_${source}_success", at)
+            .remove("source_${source}_failure").apply()
+
+    fun failure(context: Context, source: String, failure: String, at: Long = System.currentTimeMillis()) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong("source_${source}_attempt", at)
+            .putString("source_${source}_failure", de.buchradar.app.access.AccessKeys.redact(failure).take(160)).apply()
+
+    fun read(context: Context, source: String): State {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        fun time(key: String) = prefs.getLong(key, 0L).takeIf { it > 0 }
+        return State(time("source_${source}_attempt"), time("source_${source}_success"), prefs.getString("source_${source}_failure", null))
+    }
+
+    /** One line per source, e.g. "Letzter Versuch 30.11. 20:15 · letzter Erfolg 30.11. 20:15". */
+    fun describe(state: State, format: (Long) -> String): String = when {
+        state.attemptAt == null -> "noch keine Abfrage"
+        else -> buildString {
+            append("Letzter Versuch ").append(format(state.attemptAt))
+            append(" · letzter Erfolg ").append(state.successAt?.let(format) ?: "noch keiner")
+            if (state.failure != null) append(" · Fehler: ").append(state.failure)
+        }
+    }
+}

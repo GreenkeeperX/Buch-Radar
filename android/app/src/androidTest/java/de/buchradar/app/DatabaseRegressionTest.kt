@@ -4,6 +4,7 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import de.buchradar.app.data.*
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -80,12 +81,37 @@ class DatabaseRegressionTest {
             db.execSQL("INSERT INTO books VALUES ('9780804429573','Test','Autor',2000,NULL,'AVAILABLE',563,100,10,200)")
             db.version = 4
         }
-        val db = Room.databaseBuilder(context, BuchRadarDatabase::class.java, name).addMigrations(BuchRadarDatabase.MIGRATION_4_5).build()
+        val db = Room.databaseBuilder(context, BuchRadarDatabase::class.java, name).addMigrations(BuchRadarDatabase.MIGRATION_4_5, BuchRadarDatabase.MIGRATION_5_6).build()
         try {
             val stored = db.bookDao().getIncludingSold().single()
             assertEquals("Test", stored.title); assertEquals(200L, stored.soldAt)
             assertEquals(563, stored.currentPriceCents); assertTrue(stored.id.isNotBlank())
             assertEquals("AVAILABLE", stored.lastAttemptStatus)
+        } finally { db.close(); context.deleteDatabase(name) }
+    }
+
+    @Test fun migrationFromVersionFiveMarksHistoryAsMomox() = runBlocking {
+        val name = "migration-five-test.db"
+        context.deleteDatabase(name)
+        val file = context.getDatabasePath(name)
+        file.parentFile?.mkdirs()
+        SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+            db.execSQL("CREATE TABLE IF NOT EXISTS `books` (`isbn` TEXT NOT NULL, `title` TEXT, `author` TEXT, `publicationYear` INTEGER, `coverUrl` TEXT, `momoxStatus` TEXT NOT NULL, `currentPriceCents` INTEGER, `lastCheckedAt` INTEGER, `createdAt` INTEGER NOT NULL, `soldAt` INTEGER, `lastAttemptAt` INTEGER, `lastAttemptStatus` TEXT, `lastError` TEXT, `metadataSource` TEXT, `id` TEXT NOT NULL, PRIMARY KEY(`id`))")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `pending_checks` (`isbn` TEXT NOT NULL, `bookCreatedAt` INTEGER NOT NULL, `requestedAt` INTEGER NOT NULL, `attempts` INTEGER NOT NULL, `nextAttemptAt` INTEGER NOT NULL, `requestId` TEXT NOT NULL, PRIMARY KEY(`isbn`))")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `check_history` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `isbn` TEXT NOT NULL, `checkedAt` INTEGER NOT NULL, `status` TEXT NOT NULL, `priceCents` INTEGER, `error` TEXT)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `check_run` (`id` INTEGER NOT NULL, `total` INTEGER NOT NULL, `completed` INTEGER NOT NULL, `available` INTEGER NOT NULL, `unavailable` INTEGER NOT NULL, `failed` INTEGER NOT NULL, `valueCents` INTEGER NOT NULL, `pausedReason` TEXT, `startedAt` INTEGER NOT NULL, `finishedAt` INTEGER, `notify` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+            db.execSQL("INSERT INTO books VALUES ('9780804429573','Test','Autor',2000,NULL,'AVAILABLE',563,100,10,NULL,100,'AVAILABLE',NULL,NULL,'b1')")
+            db.execSQL("INSERT INTO check_history (isbn, checkedAt, status, priceCents) VALUES ('9780804429573', 100, 'AVAILABLE', 563)")
+            db.version = 5
+        }
+        val db = Room.databaseBuilder(context, BuchRadarDatabase::class.java, name).addMigrations(BuchRadarDatabase.MIGRATION_5_6).build()
+        try {
+            val history = db.bookDao().observeOffers().first().single()
+            assertEquals("momox", history.source); assertNull(history.buyer); assertEquals(563, history.priceCents)
+            db.bookDao().insertHistory(CheckHistory(isbn = "9780804429573", checkedAt = 200, status = "AVAILABLE", priceCents = 900, source = "rebuy"))
+            assertEquals(listOf(563), db.bookDao().observeOffers().first().map { it.priceCents })
+            assertEquals(1, db.bookDao().observeHistory("9780804429573").first().size)
+            assertEquals("Test", db.bookDao().getIncludingSold().single().title)
         } finally { db.close(); context.deleteDatabase(name) }
     }
 

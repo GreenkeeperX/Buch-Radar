@@ -132,6 +132,15 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                         } }
                         item { OutlinedButton(modifier = Modifier.heightIn(min = ActionButtonHeight), onClick = { exportLog.launch("buecher-radar-diagnose.txt") }) { Text("Protokoll speichern") } }
                         item { NavRow("Zugänge") { page = "access" } }
+                        item {
+                            HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Quellen")
+                            val format = remember { java.text.SimpleDateFormat("dd.MM. HH:mm", java.util.Locale.GERMANY) }
+                            SourceHealth.SOURCES.forEach { (id, name) ->
+                                Text("$name: " + SourceHealth.describe(SourceHealth.read(context, id)) { format.format(java.util.Date(it)) },
+                                    Modifier.padding(vertical = 4.dp))
+                            }
+                            HorizontalDivider()
+                        }
                         items(log.withIndex().toList(), key = { it.index }) { Text(it.value, style = MaterialTheme.typography.bodyMedium) }
                     }
                     "access" -> accessPage(accessState, testAccess)

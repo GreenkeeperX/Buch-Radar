@@ -82,6 +82,8 @@ object MomoxCheckCoordinator {
             val check = result.getOrNull()
             val error = result.exceptionOrNull()
             val failure = error as? MomoxCheckException
+            if (error == null) SourceHealth.success(context, "momox")
+            else SourceHealth.failure(context, "momox", error.message ?: SourceHealth.kind(error))
             unknownInRow = if (failure?.unknownFormat == true) unknownInRow + 1 else 0
             val pause = failure?.pauseQueue == true || unknownInRow >= UNKNOWN_FORMAT_PAUSE
             if (error != null && pause) {

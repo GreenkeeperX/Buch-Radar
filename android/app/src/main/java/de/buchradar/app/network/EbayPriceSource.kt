@@ -46,7 +46,9 @@ class EbayPriceSource(
             .build().create(EbayApi::class.java)
     },
     private val cache: SummaryCache = SummaryCache.None,
-    private val now: () -> Long = System::currentTimeMillis
+    private val now: () -> Long = System::currentTimeMillis,
+    /** Called after each real request: null on success, otherwise the error (or null error with timeout text). */
+    private val health: (ok: Boolean, failure: Throwable?) -> Unit = { _, _ -> }
 ) {
     val enabled get() = appId.isNotBlank() && certId.isNotBlank()
     private var token: String? = null
@@ -65,14 +67,23 @@ class EbayPriceSource(
     suspend fun summary(isbn13: String): EbayPriceHint.Summary? {
         if (!enabled) return null
         cache.get(isbn13)?.let { (at, summary) -> if (now() - at < CACHE_MILLIS) return summary }
-        val prices = withContext(Dispatchers.IO) {
-            withTimeoutOrNull(10_000) {
-                val bearer = "Bearer " + bearer()
-                api.value.search(bearer, isbn13).itemSummaries.orEmpty()
-                    .filter { it.price?.currency == "EUR" && !EbayPriceHint.isLot(it.title) }
-                    .mapNotNull { it.price?.value?.toDoubleOrNull()?.let { euro -> (euro * 100).toInt() } }
+        val prices = try {
+            withContext(Dispatchers.IO) {
+                withTimeoutOrNull(10_000) {
+                    val bearer = "Bearer " + bearer()
+                    api.value.search(bearer, isbn13).itemSummaries.orEmpty()
+                        .filter { it.price?.currency == "EUR" && !EbayPriceHint.isLot(it.title) }
+                        .mapNotNull { it.price?.value?.toDoubleOrNull()?.let { euro -> (euro * 100).toInt() } }
+                }
             }
-        } ?: return null
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            health(false, error)
+            throw error
+        }
+        if (prices == null) { health(false, null); return null }
+        health(true, null)
         val summary = EbayPriceHint.summarize(prices)
         cache.put(isbn13, now(), summary)
         return summary
@@ -106,6 +117,10 @@ class EbayPriceSource(
                     override fun put(isbn: String, at: Long, summary: EbayPriceHint.Summary?) {
                         prefs.edit().putString(isbn, summary?.let { "$at|${it.count}|${it.lowCents}|${it.highCents}|${it.medianCents}" } ?: "$at").apply()
                     }
+                },
+                health = { ok, error ->
+                    if (ok) de.buchradar.app.SourceHealth.success(context, "ebay")
+                    else de.buchradar.app.SourceHealth.failure(context, "ebay", error?.let(de.buchradar.app.SourceHealth::kind) ?: "Zeitüberschreitung")
                 })
         }
     }

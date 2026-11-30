@@ -67,7 +67,7 @@ class EbayPriceHintTest {
             override fun get(isbn: String) = store[isbn]
             override fun put(isbn: String, at: Long, summary: EbayPriceHint.Summary?) { store[isbn] = at to summary }
         }
-        val source = EbayPriceSource("app", "cert", lazy { api }, cache) { clock }
+        val source = EbayPriceSource("app", "cert", lazy { api }, cache, now = { clock })
         source.summary("9780140328721"); clock += 6L * 86_400_000; source.summary("9780140328721")
         assertEquals(1, api.searches)
         clock += 2L * 86_400_000; source.summary("9780140328721")

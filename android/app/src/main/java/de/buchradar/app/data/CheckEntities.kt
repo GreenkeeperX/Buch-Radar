@@ -20,8 +20,14 @@ data class CheckHistory(
     val checkedAt: Long,
     val status: String,
     val priceCents: Int?,
-    val error: String? = null
-)
+    val error: String? = null,
+    /** Price source, e.g. "momox"; offers of different sources never mix in best-price or list logic. */
+    @androidx.room.ColumnInfo(defaultValue = SOURCE_MOMOX) val source: String = SOURCE_MOMOX,
+    /** Buyer named by a comparison source (e.g. "Studibuch"); null for direct sources. */
+    val buyer: String? = null
+) {
+    companion object { const val SOURCE_MOMOX = "momox" }
+}
 
 @Entity(tableName = "check_run")
 data class CheckRun(
