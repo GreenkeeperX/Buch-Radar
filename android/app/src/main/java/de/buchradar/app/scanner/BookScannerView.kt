@@ -78,7 +78,7 @@ fun BookScannerView(
     val oldScriptCallback by rememberUpdatedState(onOldScriptPhoto)
     var oldScriptOffer by remember { mutableStateOf(false) }
     val oldScriptRequested = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
-    val preview = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FIT_START; implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
+    val preview = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FIT_CENTER; implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
     var mode by rememberSaveable(initialMode, correction?.groupId) {
         mutableStateOf(if (correction == null) initialMode else ScannerMode.SINGLE_BOOK)
     }
@@ -94,6 +94,7 @@ fun BookScannerView(
     ScannerLayout(
         mode = mode, correcting = correction != null, hint = hint, observed = observed,
         shelf = shelf, finalizing = finalizing, modifier = modifier,
+        oldScriptSlot = onOldScriptPhoto != null && mode == ScannerMode.SINGLE_BOOK && correction == null,
         oldScriptOffer = oldScriptOffer && onOldScriptPhoto != null,
         onOldScript = { oldScriptRequested.set(true) },
         onConfirm = { selection.current?.manualText?.set(foldOcr(observed)) },
@@ -112,7 +113,7 @@ fun BookScannerView(
     LaunchedEffect(preview, owner, selection) {
         val executor = Executors.newSingleThreadExecutor()
         val worker = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val barcodeScanner = BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_EAN_13).build())
+        val barcodeScanner = BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_EAN_13, Barcode.FORMAT_QR_CODE).build())
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         var provider: ProcessCameraProvider? = null
         var previewUseCase: Preview? = null
@@ -124,6 +125,7 @@ fun BookScannerView(
         var shelfVotes = 0
         var singleVotes = 0
         var blankSince: Long? = null
+        var lastPrintedIsbn: String? = null
         var sampleCount = 0
         var priorGeneration: ScanGeneration? = null
         var publishKey = ""
@@ -158,7 +160,9 @@ fun BookScannerView(
                         val input = InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees)
                         val barcodes = barcodeScanner.process(input).awaitCompletion()
                         ensureActive()
-                        val isbn = barcodes.mapNotNull { BookIdentity.canonicalIsbn(it.rawValue) }.distinct().singleOrNull()
+                        // EAN-13 barcodes and QR codes that carry exactly one ISBN.
+                        val isbn = barcodes.mapNotNull { code -> code.rawValue?.let { BookIdentity.canonicalIsbn(it) ?: BookIdentity.unambiguousIsbn(it) } }
+                            .distinct().singleOrNull()
                         if (selection.current !== frame) return@launch
                         val actualMode = frame.mode
                         if (frame !== priorGeneration) {
@@ -166,6 +170,7 @@ fun BookScannerView(
                             shelfVotes = 0
                             singleVotes = 0
                             blankSince = null
+                            lastPrintedIsbn = null
                             rotatedPieces = emptyList()
                             previousSample = null
                             publishKey = ""
@@ -175,7 +180,8 @@ fun BookScannerView(
                             tapMismatchAt = -10_000L
                             priorGeneration = frame
                         }
-                        if (isbn != null && actualMode != ScannerMode.SHELF) {
+                        // An ISBN always wins, in every mode: the user is pointing at a barcode or imprint.
+                        if (isbn != null) {
                             withContext(Dispatchers.Main) {
                                 if (selection.current === frame && frame.delivered.compareAndSet(false, true)) {
                                     val target = selection.correctionGroupId
@@ -186,6 +192,20 @@ fun BookScannerView(
                         }
                         val recognized = recognizer.process(input).awaitCompletion()
                         ensureActive()
+                        // A printed ISBN (often small, inside imprint text) is checked in every frame, independent of
+                        // stability and mode; two consecutive frames with the same checksum-valid number deliver it.
+                        val printedIsbn = BookIdentity.unambiguousIsbn(recognized.text)
+                        val confirmedPrinted = printedIsbn != null && printedIsbn == lastPrintedIsbn
+                        lastPrintedIsbn = printedIsbn
+                        if (confirmedPrinted) {
+                            withContext(Dispatchers.Main) {
+                                if (selection.current === frame && frame.delivered.compareAndSet(false, true)) {
+                                    val target = selection.correctionGroupId
+                                    if (target != null) correctionCallback?.invoke(target, printedIsbn!!) else barcodeCallback(printedIsbn!!)
+                                }
+                            }
+                            return@launch
+                        }
                         val raw = proxy.toBitmap()
                         val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, Matrix().apply { postRotate(proxy.imageInfo.rotationDegrees.toFloat()) }, true)
                         if (raw !== rotated) raw.recycle()
@@ -372,35 +392,52 @@ class ShelfScanCorrection(val groupId: String, val confirm: (String, String) -> 
 internal fun ScannerLayout(
     mode: ScannerMode, correcting: Boolean, hint: String, observed: String, shelf: Boolean,
     finalizing: Boolean, onConfirm: () -> Unit, onModeChange: (ScannerMode) -> Unit, onClose: () -> Unit,
-    modifier: Modifier = Modifier, panelModifier: Modifier = Modifier, oldScriptOffer: Boolean = false,
-    onOldScript: () -> Unit = {}, preview: @Composable () -> Unit
+    modifier: Modifier = Modifier, panelModifier: Modifier = Modifier, oldScriptSlot: Boolean = false,
+    oldScriptOffer: Boolean = false, onOldScript: () -> Unit = {}, preview: @Composable () -> Unit
 ) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).safeDrawingPadding().background(Color.Black)) {
-        val panelLimit = maxHeight * .4f
+        // Large fonts need a little more room so the mode bar stays visible; the preview stays at least as large as before.
+        val panelLimit = maxHeight * if (LocalConfiguration.current.fontScale >= 1.3f) .45f else .4f
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.fillMaxWidth().weight(1f)) { preview() }
+            // The panel's content has a fixed structure (hint 2 lines, text 3 lines, one button row, mode bar), so its
+            // height never changes with recognised text and the preview keeps its size; capped for small windows.
             Box(Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(max = panelLimit).padding(8.dp)) {
                 Surface(modifier = panelModifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer) {
                     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(if (landscape) 4.dp else 8.dp)) {
-                        Text(hint, style = MaterialTheme.typography.titleMedium, minLines = if (landscape) 1 else 2)
+                        Text(hint, style = MaterialTheme.typography.titleMedium, minLines = if (landscape) 1 else 2,
+                            maxLines = if (landscape) 1 else 2, overflow = TextOverflow.Ellipsis)
                         val textLines = if (landscape) 1 else 3
                         Text(observed, minLines = textLines, maxLines = textLines,
                             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-                        Button(onClick = onConfirm, enabled = !finalizing && observed.isNotBlank(),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = ActionButtonHeight),
-                            colors = ButtonDefaults.buttonColors(
-                                disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            )) {
-                            Text(if (finalizing) "Buchrücken werden gelesen …" else if (shelf) "Buchrücken jetzt lesen" else "Jetzt suchen")
-                        }
-                        if (oldScriptOffer && !finalizing && observed.isBlank())
-                            OutlinedButton(onClick = onOldScript, modifier = Modifier.fillMaxWidth().heightIn(min = de.buchradar.app.ui.ImportantButtonHeight)) {
-                                Text("Alte Schrift lesen")
+                        val searchButton: @Composable (Modifier) -> Unit = { mod ->
+                            Button(onClick = onConfirm, enabled = !finalizing && observed.isNotBlank(),
+                                modifier = mod.heightIn(min = ActionButtonHeight),
+                                colors = ButtonDefaults.buttonColors(
+                                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                )) {
+                                Text(if (finalizing) "Buchrücken werden gelesen …" else if (shelf) "Buchrücken jetzt lesen" else "Jetzt suchen",
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                             }
+                        }
+                        // In Buch mode a fixed slot for "Alte Schrift lesen" is always reserved (disabled until a steady
+                        // image shows no readable text), so nothing ever shifts under the user's finger.
+                        if (oldScriptSlot) {
+                            val oldScriptButton: @Composable (Modifier) -> Unit = { mod ->
+                                OutlinedButton(onClick = onOldScript, enabled = oldScriptOffer && !finalizing && observed.isBlank(),
+                                    modifier = mod.heightIn(min = ActionButtonHeight)) {
+                                    Text("Alte Schrift lesen", textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                }
+                            }
+                            // One row at every font size: labels may wrap, but the panel stays compact so the preview keeps its size.
+                            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                searchButton(Modifier.weight(1f).fillMaxHeight()); oldScriptButton(Modifier.weight(1f).fillMaxHeight())
+                            }
+                        } else searchButton(Modifier.fillMaxWidth())
                         ScannerModeBar(mode, onModeChange, !finalizing && !correcting, onClose)
                     }
                 }
@@ -413,7 +450,10 @@ internal fun ScannerLayout(
 @Composable
 private fun ScannerModeBar(mode: ScannerMode, onModeChange: (ScannerMode) -> Unit, enabled: Boolean, onClose: () -> Unit) {
     val modes = listOf(ScannerMode.AUTOMATIC to "Auto", ScannerMode.SINGLE_BOOK to "Buch", ScannerMode.SHELF to "Regal")
-    FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    // The mode switch is centred; an equally wide spacer balances the close button on the right.
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Spacer(Modifier.width(48.dp))
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
         SingleChoiceSegmentedButtonRow {
             modes.forEachIndexed { index, (choice, label) ->
                 SegmentedButton(
@@ -424,6 +464,7 @@ private fun ScannerModeBar(mode: ScannerMode, onModeChange: (ScannerMode) -> Uni
                     modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).heightIn(min = ActionButtonHeight)
                 ) { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
+        }
         }
         IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
             Icon(Icons.Filled.Close, contentDescription = "Kamera schließen")
