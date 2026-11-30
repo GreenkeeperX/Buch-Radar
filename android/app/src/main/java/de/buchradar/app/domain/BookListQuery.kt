@@ -13,6 +13,13 @@ object BookListQuery {
     const val FILTER_UNAVAILABLE = "unavailable"
     const val FILTER_UNCHECKED = "unchecked"
     const val FILTER_ERROR = "error"
+    const val FILTER_NO_ISBN = "no_isbn"
+
+    /** Shown for books without an ISBN: Momox buys only books with an ISBN or EAN. */
+    const val NO_ISBN_HINT = "Ohne ISBN, kein Momox"
+
+    /** Only books with an ISBN take part in Momox checks, totals, thresholds and notifications. */
+    fun momoxEligible(book: BookEntity): Boolean = book.isbn.isNotBlank()
 
     const val SORT_RECENT = "recent"
     const val SORT_TITLE_UP = "title_up"
@@ -22,7 +29,7 @@ object BookListQuery {
 
     val filters = listOf(
         FILTER_ALL to "Alle", FILTER_AVAILABLE to "Ankauf", FILTER_UNAVAILABLE to "Kein Ankauf",
-        FILTER_UNCHECKED to "Ungeprüft", FILTER_ERROR to "Fehler"
+        FILTER_UNCHECKED to "Ungeprüft", FILTER_ERROR to "Fehler", FILTER_NO_ISBN to "Ohne ISBN"
     )
     val sorts = listOf(
         SORT_RECENT to "Neueste", SORT_TITLE_UP to "Titel A–Z", SORT_TITLE_DOWN to "Titel Z–A",
@@ -42,15 +49,16 @@ object BookListQuery {
 
     fun matchesStatus(book: BookEntity, filter: String): Boolean = when (filter) {
         FILTER_AVAILABLE -> offeredCents(book) != null
-        FILTER_UNAVAILABLE -> book.momoxStatus == "NOT_AVAILABLE"
-        FILTER_UNCHECKED -> book.isbn.isNotBlank() && book.lastCheckedAt == null
-        FILTER_ERROR -> book.lastAttemptStatus == "ERROR" || book.momoxStatus == "ERROR"
+        FILTER_UNAVAILABLE -> momoxEligible(book) && book.momoxStatus == "NOT_AVAILABLE"
+        FILTER_UNCHECKED -> momoxEligible(book) && book.lastCheckedAt == null
+        FILTER_ERROR -> momoxEligible(book) && (book.lastAttemptStatus == "ERROR" || book.momoxStatus == "ERROR")
+        FILTER_NO_ISBN -> !momoxEligible(book)
         else -> true
     }
 
     /** Price that is currently offered; other states never count as a price. */
     /** The offer a sale can count on: an available book with a positive price. Overview and sale list share it. */
-    fun offeredCents(book: BookEntity): Int? = book.currentPriceCents?.takeIf { book.momoxStatus == "AVAILABLE" && it > 0 }
+    fun offeredCents(book: BookEntity): Int? = book.currentPriceCents?.takeIf { momoxEligible(book) && book.momoxStatus == "AVAILABLE" && it > 0 }
 
     fun apply(books: List<BookEntity>, query: String, filter: String, sort: String, soldView: Boolean): List<BookEntity> {
         val terms = fold(query).split(' ').filter(String::isNotBlank)
@@ -80,7 +88,7 @@ object BookListQuery {
         count = books.size,
         availableCount = books.count { offeredCents(it) != null },
         availableValueCents = books.sumOf { (offeredCents(it) ?: 0).toLong() },
-        uncheckedCount = books.count { it.isbn.isNotBlank() && it.lastCheckedAt == null },
+        uncheckedCount = books.count { momoxEligible(it) && it.lastCheckedAt == null },
         errorCount = books.count { matchesStatus(it, FILTER_ERROR) }
     )
 }

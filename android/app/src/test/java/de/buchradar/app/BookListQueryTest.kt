@@ -10,7 +10,7 @@ import org.junit.Test
 
 class BookListQueryTest {
     private fun book(id: String, title: String?, status: String = "UNKNOWN", price: Int? = null, checked: Long? = null,
-                     created: Long = 0, isbn: String = "", author: String? = null, attempt: String? = null) =
+                     created: Long = 0, isbn: String = "test-$id", author: String? = null, attempt: String? = null) =
         BookEntity(isbn = isbn, title = title, author = author, momoxStatus = status, currentPriceCents = price,
             lastCheckedAt = checked, createdAt = created, lastAttemptStatus = attempt, id = id)
 
@@ -36,7 +36,7 @@ class BookListQueryTest {
             book("offer", "A", "AVAILABLE", 250, checked = 1, isbn = "1"),
             book("none", "B", "NOT_AVAILABLE", checked = 1, isbn = "2"),
             book("new", "C", isbn = "3"),
-            book("manual", "E"),
+            book("manual", "E", isbn = ""),
             book("failed", "D", "AVAILABLE", 100, checked = 1, attempt = "ERROR", isbn = "4")
         )
         fun ids(filter: String) = BookListQuery.apply(books, "", filter, "title_up", false).map { it.id }
@@ -79,7 +79,7 @@ class BookListQueryTest {
             book("2", "B", "AVAILABLE", 175, checked = 1, isbn = "2"),
             book("3", "C", "NOT_AVAILABLE", 999, checked = 1, isbn = "3"),
             book("4", "D", isbn = "4"),
-            book("5", "E")
+            book("5", "E", isbn = "")
         ))
         assertEquals(5, totals.count)
         assertEquals(2, totals.availableCount)

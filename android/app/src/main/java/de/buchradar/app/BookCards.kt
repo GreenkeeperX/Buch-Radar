@@ -3,6 +3,7 @@
 package de.buchradar.app
 
 import de.buchradar.app.ui.ActionButtonHeight
+import de.buchradar.app.domain.BookListQuery
 import de.buchradar.app.ui.ImportantButtonHeight
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -185,7 +186,7 @@ internal fun BookCard(
                 Text(book.title ?: "Unbekannter Titel", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 book.author?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 Text(
-                    (if (book.isbn.isBlank()) "ISBN fehlt" else BookInputFormat.screenIsbn(book.isbn)) + (book.publicationYear?.let { " · $it" } ?: ""),
+                    (if (book.isbn.isBlank()) BookListQuery.NO_ISBN_HINT else BookInputFormat.screenIsbn(book.isbn)) + (book.publicationYear?.let { " · $it" } ?: ""),
                     style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(4.dp))
@@ -267,6 +268,8 @@ internal fun CandidateCard(candidate: CatalogBook, alreadyAdded: Boolean, isSold
                         values.forEach { value -> Text("$label: ${value.value} (${value.sources.joinToString()})", style = MaterialTheme.typography.bodyMedium) }
                     }
                 }
+                // Catalog entries without ISBN can be kept, but Momox will never buy them.
+                if (candidate.isbn == null) Text(BookListQuery.NO_ISBN_HINT, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
                 Button(onClick = onClick, enabled = !alreadyAdded, modifier = Modifier.fillMaxWidth().heightIn(min = ImportantButtonHeight)) {
                     Text(when { alreadyAdded -> "Bereits in Liste"; isSold -> "Zurück in meine Bücher"; candidate.isbn == null -> "Ohne ISBN erfassen"; else -> "Buch hinzufügen" })
                 }

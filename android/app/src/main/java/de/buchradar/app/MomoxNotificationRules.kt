@@ -36,7 +36,7 @@ object MomoxNotificationRules {
             val text = if (accessProblem) "Momox lehnt den Zugang ab. Bitte App öffnen." else "$since Bitte App öffnen."
             return Decision(Notice("Momox-Prüfung klappt nicht", text, error = true), next)
         }
-        val available = books.filter { it.soldAt == null && it.momoxStatus == "AVAILABLE" && it.lastAttemptStatus != "ERROR" && now - (it.lastCheckedAt ?: 0) < 86_400_000 }
+        val available = books.filter { de.buchradar.app.domain.BookListQuery.momoxEligible(it) && it.soldAt == null && it.momoxStatus == "AVAILABLE" && it.lastAttemptStatus != "ERROR" && now - (it.lastCheckedAt ?: 0) < 86_400_000 }
         val isbns = available.map { it.isbn }.toSet()
         val value = available.sumOf { (it.currentPriceCents ?: 0).toLong() }
         val above = settings.thresholdOn && value >= settings.thresholdCents
