@@ -867,8 +867,9 @@ class MainActivity : ComponentActivity() {
                                         onMomoxCheck = { runMomoxCheck(listOf(book)) },
                                         onMarkSold = { markSold(listOf(book.id)) },
                                         best = offersByIsbn[book.isbn]?.let { de.buchradar.app.domain.BestPrice.of(it, de.buchradar.app.domain.BookListQuery.offeredCents(book)) },
-                                        elsewhere = booklookerByIsbn[book.isbn]?.let { de.buchradar.app.network.Booklooker.listNote(it.checkedAt, it.offers, it.priceCents,
-                                            de.buchradar.app.domain.BookListQuery.offeredCents(book), System.currentTimeMillis()) }
+                                        elsewhere = de.buchradar.app.domain.Elsewhere.note(de.buchradar.app.domain.BookListQuery.offeredCents(book),
+                                            booklookerByIsbn[book.isbn]?.let { de.buchradar.app.network.Booklooker.clearlyAbove(it.checkedAt, it.offers, it.priceCents,
+                                                de.buchradar.app.domain.BookListQuery.offeredCents(book), System.currentTimeMillis()) } == true)
                                     )
                                 }
                             }

@@ -1,6 +1,7 @@
 package de.buchradar.app.network
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -48,13 +49,20 @@ class BooklookerTest {
         assertNull(Booklooker.similarDetail(emptyList()))
     }
 
-    @Test fun listNoteOnlyWithEnoughOffersClearlyAboveMomox() {
+    @Test fun clearlyAboveOnlyWithEnoughOffersAndGap() {
         val many = Booklooker.Overview(8, 8, 1_200)
-        assertEquals("booklooker: Angebote ab 12,00\u00A0€", Booklooker.listNote(many, 500))
-        assertNull(Booklooker.listNote(many, 800))
-        assertEquals("booklooker: Angebote ab 12,00\u00A0€", Booklooker.listNote(many, null))
-        assertNull(Booklooker.listNote(Booklooker.Overview(4, 4, 5_000), null))
-        assertNull(Booklooker.listNote(8 * 86_400_000L, 8, 1_200, null, now = 12 * 86_400_000L))
+        assertTrue(Booklooker.clearlyAbove(many, 500))
+        assertFalse(Booklooker.clearlyAbove(many, 800))
+        assertTrue(Booklooker.clearlyAbove(many, null))
+        assertFalse(Booklooker.clearlyAbove(Booklooker.Overview(4, 4, 5_000), null))
+        assertFalse(Booklooker.clearlyAbove(8 * 86_400_000L, 8, 1_200, null, now = 12 * 86_400_000L))
+        assertTrue(Booklooker.clearlyAbove(11 * 86_400_000L, 8, 1_200, null, now = 12 * 86_400_000L))
+    }
+
+    @Test fun oneShortListHint() {
+        assertEquals("Anderswo mehr", de.buchradar.app.domain.Elsewhere.note(500, true))
+        assertEquals("Anderswo verkäuflich", de.buchradar.app.domain.Elsewhere.note(null, true))
+        assertNull(de.buchradar.app.domain.Elsewhere.note(500, false))
     }
 
     @Test fun detailTexts() {

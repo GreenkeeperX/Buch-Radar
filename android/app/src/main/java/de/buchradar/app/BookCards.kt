@@ -170,7 +170,7 @@ internal fun BookCard(
     /** Best Momox offer from the stored checks; null when there is not enough history. */
     best: de.buchradar.app.domain.BestPrice.Status? = null,
     onMarkSold: () -> Unit,
-    /** Short note about higher asking prices elsewhere (booklooker), or null. */
+    /** "Anderswo mehr" / "Anderswo verkäuflich" when another source is clearly above Momox; details only in the book view. */
     elsewhere: String? = null
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -198,13 +198,13 @@ internal fun BookCard(
                     MomoxStatusPill(book)
                     // Short, in normal type behind the price; symbol and words, not colour alone.
                     if (!isSold && best != null && BookListQuery.offeredCents(book) != null) BestPriceMark(best)
+                    if (!isSold && elsewhere != null) Text(elsewhere, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
                     if (checkQueued) Text("wird geprüft …", style = MaterialTheme.typography.labelLarge, color = scheme.primary)
                     // Direct check only where it is useful: never checked or the last attempt failed.
                     else if (!isSold && !selectionMode && book.isbn.isNotBlank() && (book.lastCheckedAt == null || book.lastAttemptStatus == "ERROR"))
                         TextButton(onClick = onMomoxCheck, contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier.semantics { contentDescription = "${book.title ?: "Buch"} bei Momox prüfen" }) { Text("Prüfen") }
                 }
-                if (!isSold && elsewhere != null) Text(elsewhere, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
                 when {
                     book.lastAttemptStatus == "ERROR" -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Icon(Icons.Filled.Warning, contentDescription = null, tint = scheme.error, modifier = Modifier.size(16.dp))

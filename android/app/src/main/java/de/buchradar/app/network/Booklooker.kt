@@ -115,22 +115,20 @@ object Booklooker {
         return "Bei booklooker ${offers(matches.size)} mit gleichem Titel und Autor ab ${euro(min)} (Angebotspreise; ohne ISBN kann die Ausgabe abweichen)."
     }
 
-    /** Short note behind the price in the list, or null. Same thresholds as the eBay hint. */
-    fun listNote(overview: Overview?, momoxOfferCents: Int?): String? {
-        val min = overview?.usedMinCents ?: return null
-        if (overview.usedCount < MIN_OFFERS || min < (momoxOfferCents ?: 0) + MIN_GAP_CENTS) return null
-        return "booklooker: Angebote ab ${euro(min)}"
+    /** Whether booklooker asking prices are clearly above Momox (same thresholds as the eBay hint). */
+    fun clearlyAbove(overview: Overview?, momoxOfferCents: Int?): Boolean {
+        val min = overview?.usedMinCents ?: return false
+        return overview.usedCount >= MIN_OFFERS && min >= (momoxOfferCents ?: 0) + MIN_GAP_CENTS
     }
+
+    /** The same check from a stored lookup; older than [maxAgeMillis] counts as unknown. */
+    fun clearlyAbove(checkedAt: Long, offers: Int?, minCents: Int?, momoxOfferCents: Int?, now: Long, maxAgeMillis: Long = 3 * 86_400_000L): Boolean =
+        now - checkedAt <= maxAgeMillis && clearlyAbove(Overview(offers ?: 0, offers ?: 0, minCents), momoxOfferCents)
 
     /** ISBNs of unsold books whose last booklooker lookup is missing or at least [intervalMillis] old. */
     fun due(books: List<Pair<String, Long?>>, lastChecked: Map<String, Long>, now: Long, intervalMillis: Long = 86_400_000L): List<String> =
         books.filter { (isbn, soldAt) -> isbn.isNotBlank() && soldAt == null }.map { it.first }.distinct()
             .filter { isbn -> lastChecked[isbn]?.let { now - it >= intervalMillis } ?: true }
-
-    /** List note from a stored lookup; older than [maxAgeMillis] says nothing. */
-    fun listNote(checkedAt: Long, offers: Int?, minCents: Int?, momoxOfferCents: Int?, now: Long, maxAgeMillis: Long = 3 * 86_400_000L): String? =
-        if (now - checkedAt > maxAgeMillis) null
-        else listNote(Overview(offers ?: 0, offers ?: 0, minCents), momoxOfferCents)
 
     private fun offers(count: Int) = if (count == 1) "1 Angebot" else "$count Angebote"
 
