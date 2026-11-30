@@ -121,3 +121,20 @@ die Stelle im Code.
 | 7 | Aufteilung in Controller, Gate und `classifyPhoto` mit Unit-Tests; Lifecycle-Test erneuern; OCR drosseln und pausieren | Wartbar, akkuschonend | Neue Unit-Tests grün; Lifecycle-Test mit Schließen und Drehen während der Analyse | mittel |
 
 Übernommen wird nur, was Cover- und Schrifttest nicht verschlechtert.
+
+## Umsetzung und Messwerte (Schritte 1–7)
+
+| Messung (Pixel 9a) | vorher | nachher |
+|---|---|---|
+| Rechenzeit pro Live-Bild | 0,8–2,2 s | 0,3–0,9 s (nach 90 s bzw. bei Wärme 1 Bild/s) |
+| Barcode aus Foto | – | 67–248 ms |
+| Foto mit zwei ISBNs | Textsuche | Auswahl „Welche Ausgabe?“ nach ca. 130 ms |
+| Kleine gedruckte ISBN, synthetisches Impressum, kleinste Schriftgröße | 2/4 (1×) | 4/4 (2×) |
+| Cover-Foto (Text) | 2,0–3,1 s | 3,0–3,5 s (Automatik, alle Drehungen) |
+| Regalfoto, Referenzregal | 22 Rücken in 22 s | 21 Rücken in 16–19 s (Ursache der Abweichung offen) |
+| Vorschau bei 200 % Schrift | 851 px breit | volle Breite, etwa 40 % mehr Fläche |
+
+Noch offen:
+- Rahmen um die erkannte ISBN im Live-Bild.
+- Aufteilung in `ScannerController` und Kamera-Anbindung; bisher sind `LiveIsbnGate` und `PhotoClassifier` herausgelöst und getestet.
+- Audit-Abbruch bei 200 % Schrift im Suchteil der Liste.
