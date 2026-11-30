@@ -11,6 +11,7 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import de.buchradar.app.scanner.PhotoReading
 import de.buchradar.app.scanner.ScannerMode
 import de.buchradar.app.scanner.readPhoto
+import de.buchradar.app.scanner.awaitCompletion
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -44,5 +45,32 @@ class PhotoReadingBenchmarkTest {
         }
         recognizer.close(); barcodes.close()
         File(directory, "report.json").writeText(report.toString())
+    }
+
+    /** Per-frame cost of the live loop: new (barcode + one text pass) vs. old (plus two rotated text passes). */
+    @Test fun liveFrameCost() = runBlocking {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("photoBenchmark") == "true")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory = File(context.cacheDir, "photo-benchmark")
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        val barcodes = BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_EAN_13, Barcode.FORMAT_QR_CODE).build())
+        val report = JSONArray()
+        for (file in directory.listFiles().orEmpty().filter { it.name.endsWith(".jpg") }.sortedBy { it.name }) {
+            val full = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = 2 })
+            val scale = minOf(1f, 1920f / maxOf(full.width, full.height))
+            val frame = android.graphics.Bitmap.createScaledBitmap(full, (full.width * scale).toInt(), (full.height * scale).toInt(), true)
+            val input = com.google.mlkit.vision.common.InputImage.fromBitmap(frame, 0)
+            repeat(2) { // warm-up and measured run
+                val t0 = SystemClock.elapsedRealtime()
+                barcodes.process(input).awaitCompletion(); recognizer.process(input).awaitCompletion()
+                val t1 = SystemClock.elapsedRealtime()
+                for (d in listOf(90, 270)) recognizer.process(com.google.mlkit.vision.common.InputImage.fromBitmap(frame, d)).awaitCompletion()
+                val t2 = SystemClock.elapsedRealtime()
+                if (it == 1) report.put(JSONObject().put("file", file.name).put("newMs", t1 - t0).put("oldMs", t2 - t0))
+            }
+            frame.recycle(); full.recycle()
+        }
+        recognizer.close(); barcodes.close()
+        File(directory, "live.json").writeText(report.toString())
     }
 }
