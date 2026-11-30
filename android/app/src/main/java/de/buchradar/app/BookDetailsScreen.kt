@@ -161,6 +161,10 @@ fun BookDetailsScreen(
                 }
                 message?.let { item { InfoBanner(it, onDismiss = { message = null }) } }
                 item { HorizontalDivider(); SectionTitle("Prüfverlauf") }
+                // Best offer so far and when it was last reached, from the stored checks.
+                de.buchradar.app.domain.BestPrice.of(history, de.buchradar.app.domain.BookListQuery.offeredCents(book))?.let { best ->
+                    item { BestPriceMark(best, long = true) }
+                }
                 if (history.isEmpty()) item { Text("Noch kein gespeicherter Verlauf. Neue Prüfungen erscheinen hier.", color = scheme.onSurfaceVariant) }
                 items(history, key = { it.id }) { check ->
                     Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {

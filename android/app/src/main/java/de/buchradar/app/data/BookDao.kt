@@ -197,6 +197,9 @@ interface BookDao {
     suspend fun insertHistory(check: CheckHistory)
     @Query("SELECT * FROM check_history WHERE isbn = :isbn ORDER BY checkedAt DESC LIMIT 30")
     fun observeHistory(isbn: String): Flow<List<CheckHistory>>
+    /** Successful offers of all books, for the best-price marker in the list. */
+    @Query("SELECT * FROM check_history WHERE status = 'AVAILABLE' AND priceCents > 0")
+    fun observeOffers(): Flow<List<CheckHistory>>
     @Query("DELETE FROM check_history WHERE id NOT IN (SELECT id FROM check_history ORDER BY checkedAt DESC LIMIT 3000)")
     suspend fun pruneHistory()
 }

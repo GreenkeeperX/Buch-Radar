@@ -167,6 +167,8 @@ internal fun BookCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onMomoxCheck: () -> Unit,
+    /** Best Momox offer from the stored checks; null when there is not enough history. */
+    best: de.buchradar.app.domain.BestPrice.Status? = null,
     onMarkSold: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -192,6 +194,8 @@ internal fun BookCard(
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MomoxStatusPill(book)
+                    // Short, in normal type behind the price; symbol and words, not colour alone.
+                    if (!isSold && best != null && BookListQuery.offeredCents(book) != null) BestPriceMark(best)
                     if (checkQueued) Text("wird geprüft …", style = MaterialTheme.typography.labelLarge, color = scheme.primary)
                     // Direct check only where it is useful: never checked or the last attempt failed.
                     else if (!isSold && !selectionMode && book.isbn.isNotBlank() && (book.lastCheckedAt == null || book.lastAttemptStatus == "ERROR"))
@@ -320,4 +324,17 @@ internal fun EditBookDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text("Abbrechen") } }
     )
+}
+
+/** "★ Bestpreis" (gold) or "unter Bestpreis" (muted red): the colour only repeats what the words say. */
+@Composable
+internal fun BestPriceMark(best: de.buchradar.app.domain.BestPrice.Status, long: Boolean = false) {
+    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    val gold = if (dark) androidx.compose.ui.graphics.Color(0xFFF2C14E) else androidx.compose.ui.graphics.Color(0xFF8A6200)
+    val text = when {
+        best.atBest -> "★ Bestpreis"
+        long -> "${formatEuro(best.belowCents.toLong())} unter Bestpreis (${formatEuro(best.bestCents.toLong())} am ${java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.GERMANY).format(java.util.Date(best.bestAt))})"
+        else -> "unter Bestpreis"
+    }
+    Text(text, style = MaterialTheme.typography.labelLarge, color = if (best.atBest) gold else MaterialTheme.colorScheme.error)
 }

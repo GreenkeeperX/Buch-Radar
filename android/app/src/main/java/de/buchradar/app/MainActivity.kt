@@ -189,6 +189,8 @@ class MainActivity : ComponentActivity() {
                 val soldBooks by dao.observeSold().collectAsState(initial = emptyList())
                 val pendingIsbns by dao.observePendingIsbns().collectAsState(initial = emptyList())
                 val pendingSet = remember(pendingIsbns) { pendingIsbns.toSet() }
+                val offerHistory by dao.observeOffers().collectAsState(initial = emptyList())
+                val offersByIsbn = remember(offerHistory) { offerHistory.groupBy { it.isbn } }
                 val bookListState = rememberLazyListState()
                 var filterMenuOpen by remember { mutableStateOf(false) }
                 // While typing (field focused and keyboard shown), the navigation steps aside so the bottom
@@ -859,7 +861,8 @@ class MainActivity : ComponentActivity() {
                                         onEdit = { search.leave(); editingBook = book },
                                         onDelete = { search.leave(); deletingBook = book },
                                         onMomoxCheck = { runMomoxCheck(listOf(book)) },
-                                        onMarkSold = { markSold(listOf(book.id)) }
+                                        onMarkSold = { markSold(listOf(book.id)) },
+                                        best = offersByIsbn[book.isbn]?.let { de.buchradar.app.domain.BestPrice.of(it, de.buchradar.app.domain.BookListQuery.offeredCents(book)) }
                                     )
                                 }
                             }
