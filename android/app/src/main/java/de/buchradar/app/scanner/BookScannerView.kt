@@ -60,14 +60,25 @@ import kotlin.math.abs
 
 class ShelfScanCorrection(val groupId: String, val confirm: (String, String) -> Unit)
 
+/** ISBNs from barcodes: EAN-13 (978/979) first; QR codes only when no EAN carries an ISBN. */
+internal fun codeIsbns(codes: List<Barcode>): List<String> {
+    val ean = codes.filter { it.format == Barcode.FORMAT_EAN_13 }.mapNotNull { BookIdentity.isbnFromCode(it.rawValue, qr = false) }.distinct()
+    return ean.ifEmpty { codes.filter { it.format == Barcode.FORMAT_QR_CODE }.mapNotNull { BookIdentity.isbnFromCode(it.rawValue, qr = true) }.distinct() }
+}
+
+/** Several real ISBNs on one photo (e.g. hardcover and paperback): the user chooses. */
+internal class IsbnChoice(val isbns: List<String>)
+
 /** Result of one still photo: either a single book's text or a shelf's spine texts. */
 internal class PhotoReading(val text: String, val shelfTexts: List<String>?, val shelfWarning: String?, val singleCover: Boolean)
 
-/** Keeps the frozen photo of the scanner screen in memory until it is retaken, used or the screen closes. */
+/**
+ * Keeps the frozen photo of the scanner screen in memory until it is retaken, used or the screen closes.
+ * It is never recycled by hand: the analysis, the display and copies may still read it, and the garbage
+ * collector releases it safely once nothing refers to it any more.
+ */
 private class PhotoHolder {
-    var bitmap: Bitmap? = null
-        private set
-    fun set(value: Bitmap?) { bitmap?.takeIf { it !== value }?.recycle(); bitmap = value }
+    @Volatile var bitmap: Bitmap? = null
 }
 
 private const val LIVE_HINT = "Barcode oder ISBN ins Bild halten – oder Foto aufnehmen"
@@ -108,15 +119,15 @@ fun BookScannerView(
     var reading by remember(selection) { mutableStateOf<PhotoReading?>(null) }
     var hint by remember(selection) { mutableStateOf(LIVE_HINT) }
     var busy by remember(selection) { mutableStateOf(false) }
+    var isbnChoice by remember(selection) { mutableStateOf<List<String>?>(null) }
     var photoJob by remember { mutableStateOf<Job?>(null) }
     val capture = remember { mutableStateOf<ImageCapture?>(null) }
     val latestFrame = remember { java.util.concurrent.atomic.AtomicReference<Bitmap?>(null) }
     val close = { selection.close(); onClose() }
     BackHandler(onBack = close)
     DisposableEffect(selection) { onDispose { selection.close() } }
-    DisposableEffect(Unit) {
-        onDispose { photoJob?.cancel(); photoHolder.set(null); latestFrame.getAndSet(null)?.recycle(); barcodeScanner.close(); recognizer.close() }
-    }
+    // Detectors are closed in the camera effect's cleanup, after live analysis and photo reading have ended.
+    DisposableEffect(Unit) { onDispose { photoJob?.cancel(); photoHolder.bitmap = null; latestFrame.set(null) } }
     fun confirmTouch() {
         view.performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) android.view.HapticFeedbackConstants.CONFIRM else android.view.HapticFeedbackConstants.LONG_PRESS)
     }
@@ -128,8 +139,8 @@ fun BookScannerView(
     }
     fun retake() {
         photoJob?.cancel()
-        photo = null; reading = null; busy = false; hint = LIVE_HINT
-        photoHolder.set(null)
+        photo = null; reading = null; busy = false; hint = LIVE_HINT; isbnChoice = null
+        photoHolder.bitmap = null
     }
     fun takePhoto() {
         val frame = selection.current ?: return
@@ -142,13 +153,14 @@ fun BookScannerView(
                 val still = capture.value?.let { captureStill(context, it, maxSide = 2560) }
                     ?: latestFrame.getAndSet(null)
                 if (still == null) { hint = "Foto nicht möglich – bitte erneut versuchen"; return@launch }
-                photoHolder.set(still)
+                photoHolder.bitmap = still
                 photo = still.asImageBitmap()
                 val modeNow = frame.mode
                 val result = withContext(Dispatchers.Default) { readPhoto(still, modeNow, selection.correctionGroupId != null, recognizer, barcodeScanner) }
                 if (selection.current !== frame) return@launch
                 when (result) {
                     is String -> deliverIsbn(frame, result)
+                    is IsbnChoice -> { isbnChoice = result.isbns; hint = "${result.isbns.size} ISBNs gefunden – bitte wählen" }
                     is PhotoReading -> {
                         reading = result
                         hint = when {
@@ -159,11 +171,34 @@ fun BookScannerView(
                     }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) {
+            catch (error: OutOfMemoryError) {
+                AppLog.add(context, "Foto-Auswertung: zu wenig Speicher")
+                photo = null; photoHolder.bitmap = null
+                hint = "Zu wenig Speicher – bitte „Foto aufnehmen“ erneut"
+            } catch (error: Exception) {
                 AppLog.add(context, "Foto-Auswertung fehlgeschlagen (${error.javaClass.simpleName})")
                 hint = "Foto konnte nicht gelesen werden – bitte „Nochmal“"
             } finally { busy = false }
         }
+    }
+    isbnChoice?.let { choices ->
+        AlertDialog(
+            onDismissRequest = { isbnChoice = null },
+            title = { Text("Welche Ausgabe?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Auf dem Foto stehen mehrere ISBNs, zum Beispiel für gebundene Ausgabe und Taschenbuch.")
+                    choices.forEach { isbn ->
+                        OutlinedButton(onClick = { val frame = selection.current; isbnChoice = null; if (frame != null) deliverIsbn(frame, isbn) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = de.buchradar.app.ui.ImportantButtonHeight)) {
+                            Text(de.buchradar.app.domain.BookInputFormat.autoFormatIsbn(isbn))
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { isbnChoice = null }) { Text("Abbrechen") } }
+        )
     }
     val current = reading
     val singleResult = current != null && current.shelfTexts == null
@@ -178,8 +213,9 @@ fun BookScannerView(
         onOldScript = {
             val frame = selection.current
             val still = photoHolder.bitmap
-            if (frame != null && still != null && frame.delivered.compareAndSet(false, true)) {
-                coverCopy(still)?.let { copy -> oldScriptCallback?.invoke(copy) } ?: frame.delivered.set(false)
+            if (frame != null && still != null && frame.delivered.compareAndSet(false, true)) scope.launch {
+                val copy = withContext(Dispatchers.Default) { coverCopy(still) }
+                if (copy != null && selection.current === frame) oldScriptCallback?.invoke(copy) else { copy?.recycle(); frame.delivered.set(false) }
             }
         },
         onConfirm = {
@@ -194,10 +230,12 @@ fun BookScannerView(
                         AppLog.add(context, "Regal-Foto: ${result.shelfTexts.size} Texte")
                         shelfCallback(result.shelfTexts, result.shelfWarning)
                     }
-                    else -> {
+                    else -> scope.launch {
                         // Cover confirmation only for a single book in focus, never for shelves or corrections.
-                        val cover = if (still != null && coverEvidenceAllowed(frame.mode, result.singleCover, shelfCorrection = false)) coverCopy(still) else null
-                        textCallback(result.text, cover)
+                        // The copy is made off the main thread.
+                        val cover = if (still != null && coverEvidenceAllowed(frame.mode, result.singleCover, shelfCorrection = false))
+                            withContext(Dispatchers.Default) { coverCopy(still) } else null
+                        if (selection.current === frame) textCallback(result.text, cover) else cover?.recycle()
                     }
                 }
             }
@@ -214,7 +252,8 @@ fun BookScannerView(
         var previewUseCase: Preview? = null
         var analysis: ImageAnalysis? = null
         var lastAt = 0L
-        var lastPrintedIsbn: String? = null
+        val printedWindow = ArrayDeque<String?>()
+        var gateGeneration: ScanGeneration? = null
         try {
             val future = ProcessCameraProvider.getInstance(context)
             val active = suspendCancellableCoroutine<ProcessCameraProvider> { continuation ->
@@ -245,17 +284,22 @@ fun BookScannerView(
                         val barcodes = barcodeScanner.process(input).awaitCompletion()
                         ensureActive()
                         // EAN-13 barcodes and QR codes that carry exactly one ISBN.
-                        val isbn = barcodes.mapNotNull { code -> code.rawValue?.let { BookIdentity.canonicalIsbn(it) ?: BookIdentity.unambiguousIsbn(it) } }
-                            .distinct().singleOrNull()
+                        val codeIsbns = codeIsbns(barcodes)
+                        val isbn = codeIsbns.singleOrNull()
                         if (isbn != null) { withContext(Dispatchers.Main) { deliverIsbn(frame, isbn) }; return@launch }
+                        if (codeIsbns.size > 1) {
+                            withContext(Dispatchers.Main) { if (selection.current === frame && photo == null && !busy) hint = "Mehrere Barcodes – bitte Foto aufnehmen" }
+                            return@launch
+                        }
                         val recognized = recognizer.process(input).awaitCompletion()
                         ensureActive()
                         // A printed ISBN (often small, inside imprint text): two consecutive frames with the same
                         // checksum-valid number deliver it, no waiting for a steady image.
-                        val printed = BookIdentity.unambiguousIsbn(recognized.text)
-                        val confirmed = printed != null && printed == lastPrintedIsbn
-                        lastPrintedIsbn = printed
-                        if (confirmed) { withContext(Dispatchers.Main) { deliverIsbn(frame, printed!!) }; return@launch }
+                        // Only 978/979 numbers or numbers after "ISBN" are taken live; seen in 2 of the last 3 frames.
+                        val printed = BookIdentity.confidentIsbn(recognized.text)
+                        if (frame !== gateGeneration) { printedWindow.clear(); gateGeneration = frame }
+                        val taken = LiveIsbnGate.observe(printedWindow, printed)
+                        if (taken != null) { withContext(Dispatchers.Main) { deliverIsbn(frame, taken) }; return@launch }
                         // Keep the newest frame as a fallback picture when the camera cannot take a still.
                         if (capture.value == null) {
                             val raw = proxy.toBitmap()
@@ -293,7 +337,8 @@ fun BookScannerView(
         finally {
             analysis?.clearAnalyzer()
             worker.cancel()
-            withContext(NonCancellable) { worker.coroutineContext[Job]?.join() }
+            withContext(NonCancellable) { worker.coroutineContext[Job]?.join(); photoJob?.join() }
+            barcodeScanner.close(); recognizer.close()
             withContext(NonCancellable + Dispatchers.Main.immediate) {
                 provider?.unbind(*listOfNotNull(previewUseCase, analysis, capture.value).toTypedArray())
                 capture.value = null
@@ -311,11 +356,14 @@ internal suspend fun readPhoto(still: Bitmap, mode: ScannerMode, correcting: Boo
                                recognizer: com.google.mlkit.vision.text.TextRecognizer,
                                barcodeScanner: com.google.mlkit.vision.barcode.BarcodeScanner): Any {
     val upright = InputImage.fromBitmap(still, 0)
-    barcodeScanner.process(upright).awaitCompletion()
-        .mapNotNull { code -> code.rawValue?.let { BookIdentity.canonicalIsbn(it) ?: BookIdentity.unambiguousIsbn(it) } }
-        .distinct().singleOrNull()?.let { return it }
+    val codes = codeIsbns(barcodeScanner.process(upright).awaitCompletion())
+    codes.singleOrNull()?.let { return it }
+    if (codes.size > 1) return IsbnChoice(codes)
     val recognized = recognizer.process(upright).awaitCompletion()
-    BookIdentity.unambiguousIsbn(recognized.text)?.let { return it }
+    // A printed ISBN anywhere in the photo wins over text; several real ones become a choice, never a text search.
+    val ranked = BookIdentity.rankedIsbns(recognized.text)
+    ranked.singleOrNull()?.let { return it }
+    if (ranked.size > 1) return IsbnChoice(ranked)
     val pieces = mutableListOf<OcrPiece>()
     for (piece in recognized.toPieces() + listOf(90, 270).flatMap { degrees ->
         recognizer.process(InputImage.fromBitmap(still, degrees)).awaitCompletion().toPieces()
@@ -365,7 +413,7 @@ internal fun ScannerLayout(
                 if (photo != null) androidx.compose.foundation.Image(photo, contentDescription = "Aufgenommenes Foto",
                     modifier = Modifier.fillMaxSize().background(Color.Black),
                     contentScale = androidx.compose.ui.layout.ContentScale.Fit, alignment = Alignment.TopCenter)
-                FilledTonalButton(onClick = onShutter, enabled = !finalizing || hasPhoto,
+                FilledTonalButton(onClick = onShutter, enabled = !finalizing,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).heightIn(min = de.buchradar.app.ui.ImportantButtonHeight)) {
                     if (hasPhoto) Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
                     else Icon(androidx.compose.ui.res.painterResource(de.buchradar.app.R.drawable.ic_camera), contentDescription = null, modifier = Modifier.size(20.dp))
@@ -456,16 +504,16 @@ private suspend fun captureStill(context: android.content.Context, capture: Imag
                 }
             })
         } ?: return@withTimeoutOrNull null
-        try {
+        try { withContext(Dispatchers.Default) {
             val raw = proxy.toBitmap()
             val scale = minOf(1f, maxSide.toFloat() / maxOf(raw.width, raw.height))
             val matrix = Matrix().apply { postRotate(proxy.imageInfo.rotationDegrees.toFloat()); postScale(scale, scale) }
             val upright = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
             if (upright !== raw) raw.recycle()
             upright
-        } catch (error: Exception) {
+        } } catch (error: Exception) {
             if (error is CancellationException) throw error
-            AppLog.add(context, "Regal-Foto nicht lesbar (${error.javaClass.simpleName})")
+            AppLog.add(context, "Foto nicht lesbar (${error.javaClass.simpleName})")
             null
         } finally { proxy.close() }
     }
