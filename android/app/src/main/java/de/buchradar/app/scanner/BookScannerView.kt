@@ -90,7 +90,7 @@ private class PhotoHolder {
 private const val LIVE_HINT = "Barcode oder ISBN zeigen"
 
 @Composable
-@androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
+@androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class, androidx.camera.view.TransformExperimental::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 fun BookScannerView(
     onBarcode: (String) -> Unit,
@@ -136,6 +136,7 @@ fun BookScannerView(
     var hint by remember(selection) { mutableStateOf(LIVE_HINT) }
     var busy by remember(selection) { mutableStateOf(false) }
     var isbnChoice by remember(selection) { mutableStateOf<List<String>?>(null) }
+    var isbnHighlight by remember(selection) { mutableStateOf<android.graphics.RectF?>(null) }
     var photoJob by remember { mutableStateOf<Job?>(null) }
     val capture = remember { mutableStateOf<ImageCapture?>(null) }
     val latestFrame = remember { java.util.concurrent.atomic.AtomicReference<Bitmap?>(null) }
@@ -152,6 +153,17 @@ fun BookScannerView(
         confirmTouch()
         val target = selection.correctionGroupId
         if (target != null) correctionCallback?.invoke(target, isbn) else barcodeCallback(isbn)
+    }
+    /** Shows a calm green frame where the ISBN was found, announces it, and takes it over after a short moment. */
+    fun showAndDeliver(frame: ScanGeneration, isbn: String, box: android.graphics.RectF?) {
+        if (selection.current !== frame || frame.delivered.get() || isbnHighlight != null) return
+        isbnHighlight = box ?: android.graphics.RectF()
+        view.announceForAccessibility("ISBN erkannt")
+        scope.launch {
+            delay(450)
+            isbnHighlight = null
+            deliverIsbn(frame, isbn)
+        }
     }
     fun retake() {
         photoJob?.cancel()
@@ -261,6 +273,7 @@ fun BookScannerView(
         onModeChange = { if (selection.select(it)) { mode = it; retake() } },
         onClose = close,
         photo = photo,
+        highlight = isbnHighlight,
         zoomed = zoomed,
         onZoom = {
             zoomed = !zoomed
@@ -289,6 +302,7 @@ fun BookScannerView(
         var analysis: ImageAnalysis? = null
         var lastAt = 0L
         val printedWindow = ArrayDeque<String?>()
+        val toViewTransform = androidx.camera.view.transform.ImageProxyTransformFactory().apply { isUsingRotationDegrees = true }
         val openedAt = SystemClock.elapsedRealtime()
         var gateGeneration: ScanGeneration? = null
         try {
@@ -328,7 +342,12 @@ fun BookScannerView(
                         // EAN-13 barcodes and QR codes that carry exactly one ISBN.
                         val codeIsbns = codeIsbns(barcodes)
                         val isbn = codeIsbns.singleOrNull()
-                        if (isbn != null) { withContext(Dispatchers.Main) { deliverIsbn(frame, isbn) }; return@launch }
+                        if (isbn != null) {
+                            val box = barcodes.firstOrNull { code -> BookIdentity.isbnFromCode(code.rawValue, qr = code.format == Barcode.FORMAT_QR_CODE) == isbn }?.boundingBox
+                            val source = toViewTransform.getOutputTransform(proxy)
+                            withContext(Dispatchers.Main) { showAndDeliver(frame, isbn, mapToPreview(source, preview, box)) }
+                            return@launch
+                        }
                         if (codeIsbns.size > 1) {
                             withContext(Dispatchers.Main) { if (selection.current === frame && photo == null && !busy) hint = "Mehrere Barcodes – bitte Foto aufnehmen" }
                             return@launch
@@ -341,7 +360,15 @@ fun BookScannerView(
                         val printed = BookIdentity.confidentIsbn(recognized.text)
                         if (frame !== gateGeneration) { printedWindow.clear(); gateGeneration = frame }
                         val taken = LiveIsbnGate.observe(printedWindow, printed)
-                        if (taken != null) { withContext(Dispatchers.Main) { deliverIsbn(frame, taken) }; return@launch }
+                        if (taken != null) {
+                            // The text line that holds the ISBN (digits compared without separators).
+                            val box = recognized.textBlocks.flatMap { it.lines }.firstOrNull { line ->
+                                line.text.filter(Char::isDigit).let { digits -> digits.isNotEmpty() && (taken.endsWith(digits.takeLast(10)) || digits.contains(taken.drop(3).dropLast(1))) }
+                            }?.boundingBox
+                            val source = toViewTransform.getOutputTransform(proxy)
+                            withContext(Dispatchers.Main) { showAndDeliver(frame, taken, mapToPreview(source, preview, box)) }
+                            return@launch
+                        }
                         // Keep the newest frame as a fallback picture when the camera cannot take a still.
                         if (capture.value == null) {
                             val raw = proxy.toBitmap()
@@ -451,7 +478,8 @@ internal fun ScannerLayout(
     finalizing: Boolean, onConfirm: () -> Unit, onModeChange: (ScannerMode) -> Unit, onClose: () -> Unit,
     modifier: Modifier = Modifier, panelModifier: Modifier = Modifier, oldScriptSlot: Boolean = false,
     oldScriptOffer: Boolean = false, onOldScript: () -> Unit = {}, hasPhoto: Boolean = false, onShutter: () -> Unit = {},
-    photo: androidx.compose.ui.graphics.ImageBitmap? = null, zoomed: Boolean = false, onZoom: (() -> Unit)? = null,
+    photo: androidx.compose.ui.graphics.ImageBitmap? = null, highlight: android.graphics.RectF? = null,
+    zoomed: Boolean = false, onZoom: (() -> Unit)? = null,
     preview: @Composable () -> Unit
 ) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -464,6 +492,17 @@ internal fun ScannerLayout(
             if (photo != null) androidx.compose.foundation.Image(photo, contentDescription = "Aufgenommenes Foto",
                 modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop, alignment = Alignment.Center)
             if (finalizing) CircularProgressIndicator(Modifier.align(Alignment.Center).size(64.dp))
+            // Calm green frame around the found ISBN, drawn over the preview; it never changes the layout.
+            if (highlight != null && !highlight.isEmpty) {
+                val green = Color(0xFF2E7D32)
+                androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                    val pad = 12f
+                    drawRoundRect(green, topLeft = androidx.compose.ui.geometry.Offset(highlight.left - pad, highlight.top - pad),
+                        size = androidx.compose.ui.geometry.Size(highlight.width() + 2 * pad, highlight.height() + 2 * pad),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(16f, 16f),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 8f))
+                }
+            }
             if (onZoom != null && photo == null) FilterChip(selected = zoomed, onClick = onZoom,
                 label = { Text(if (zoomed) "2× an" else "2×") },
                 modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).heightIn(min = 48.dp)
@@ -604,4 +643,14 @@ private suspend fun focusAt(camera: androidx.camera.core.Camera, preview: Previe
             }
         }
     }
+}
+
+/** Maps a rectangle from the analysed (upright) image to preview view coordinates; null when unknown. */
+@androidx.annotation.OptIn(androidx.camera.view.TransformExperimental::class)
+private suspend fun mapToPreview(source: androidx.camera.view.transform.OutputTransform, preview: PreviewView, box: android.graphics.Rect?): android.graphics.RectF? {
+    if (box == null) return null
+    val target = withContext(Dispatchers.Main) { preview.outputTransform } ?: return null
+    return runCatching {
+        android.graphics.RectF(box).also { androidx.camera.view.transform.CoordinateTransform(source, target).mapRect(it) }
+    }.getOrNull()
 }
