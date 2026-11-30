@@ -48,11 +48,22 @@ class MomoxQueueWorker(context: Context, params: WorkerParameters) : CoroutineWo
         val manager = NotificationManagerCompat.from(applicationContext)
         val permitted = (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
             manager.areNotificationsEnabled()
-        val notice = MomoxNotificationRules.decide(dao.getRun(), dao.getAll(), MomoxNotificationRules.Settings(
+        val state = MomoxNotificationRules.State(
+            knownIsbns = prefs.getStringSet("notify_known_isbns", emptySet()).orEmpty().toSet(),
+            aboveThreshold = prefs.getBoolean("notify_above_threshold", false),
+            failStreak = prefs.getInt("notify_fail_streak", 0),
+            errorReported = prefs.getBoolean("notify_error_reported", false),
+            lastSuccessAt = prefs.getLong("notify_last_success_at", 0L).takeIf { it > 0 })
+        val decision = MomoxNotificationRules.decide(dao.getRun(), dao.getAll(), MomoxNotificationRules.Settings(
             enabled = prefs.getBoolean("notifications", false), permitted = permitted,
-            thresholdOn = prefs.getBoolean("notify_threshold", false), thresholdCents = prefs.getInt("notify_threshold_cents", 1_000),
-            everyResult = prefs.getBoolean("notify_every_result", false), lastSignature = prefs.getString("last_notification_signature", null)
-        ), System.currentTimeMillis()) ?: return
+            thresholdOn = prefs.getBoolean("notify_threshold", false), thresholdCents = prefs.getInt("notify_threshold_cents", 1_000)
+        ), state, System.currentTimeMillis())
+        val saved = decision.state
+        prefs.edit().putStringSet("notify_known_isbns", saved.knownIsbns).putBoolean("notify_above_threshold", saved.aboveThreshold)
+            .putInt("notify_fail_streak", saved.failStreak).putBoolean("notify_error_reported", saved.errorReported)
+            .apply { saved.lastSuccessAt?.let { putLong("notify_last_success_at", it) } }
+            .remove("last_notification_signature").apply()
+        val notice = decision.notice ?: return
         val system = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         system.createNotificationChannel(NotificationChannel(CHANNEL, "Momox-Prüfungen", NotificationManager.IMPORTANCE_DEFAULT))
         val open = PendingIntent.getActivity(applicationContext, 0, Intent(applicationContext, MainActivity::class.java).apply {
@@ -64,7 +75,6 @@ class MomoxQueueWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 .setContentText(notice.text).setStyle(NotificationCompat.BigTextStyle().bigText(notice.text))
                 .setContentIntent(open).setAutoCancel(true).build())
         } catch (denied: SecurityException) { return }
-        prefs.edit().putString("last_notification_signature", notice.signature).apply()
     }
 
     companion object {

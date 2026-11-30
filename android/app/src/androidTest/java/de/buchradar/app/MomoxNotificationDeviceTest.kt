@@ -17,13 +17,13 @@ import org.junit.Test
 
 /**
  * Opt-in (-e notificationTest true): the queue worker's notification in the separate test app with its own
- * database and settings; no Momox call (the queue must be empty). Permission is granted only for the test.
+ * database and settings; no Momox call (the queue must be empty). Grant POST_NOTIFICATIONS to the test app from
+ * the host before (`pm grant`) and revoke it afterwards (`pm revoke`; revoking kills the running process).
  */
 class MomoxNotificationDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context: Context get() = instrumentation.targetContext.also { check(it.packageName == "de.buchradar.app.devicetest") }
 
-    private fun shell(command: String) = instrumentation.uiAutomation.executeShellCommand(command).close()
 
     @Test fun notifiesOnceAndOnErrors() = runBlocking {
         assumeTrue(InstrumentationRegistry.getArguments().getString("notificationTest") == "true")
@@ -34,12 +34,12 @@ class MomoxNotificationDeviceTest {
         val savedRun = dao.getRun()
         val now = System.currentTimeMillis()
         val seeded = listOf(
-            BookEntity("9780140328721", "Benachrichtigungstest Eins", momoxStatus = "AVAILABLE", currentPriceCents = 350, lastCheckedAt = now),
-            BookEntity("9783125171541", "Benachrichtigungstest Zwei", momoxStatus = "AVAILABLE", currentPriceCents = 900, lastCheckedAt = now))
+            BookEntity("9783446230504", "Benachrichtigungstest Eins", momoxStatus = "AVAILABLE", currentPriceCents = 350, lastCheckedAt = now),
+            BookEntity("9783596905352", "Benachrichtigungstest Zwei", momoxStatus = "AVAILABLE", currentPriceCents = 900, lastCheckedAt = now))
         val manager = context.getSystemService(NotificationManager::class.java)
-        shell("pm grant ${context.packageName} android.permission.POST_NOTIFICATIONS")
         try {
-            seeded.forEach { dao.deleteBook(it.id); dao.insert(it) }
+            seeded.forEach { book -> dao.findByIsbn(book.isbn)?.let { dao.deleteBook(it.id) }; dao.insert(book) }
+            check(androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()) { "Benachrichtigungen für die Test-App nicht erlaubt" }
             prefs.edit().clear().putBoolean("notifications", true).apply()
             dao.saveRun(CheckRun(total = 2, completed = 2, available = 2, startedAt = now - 1_000, finishedAt = now, notify = true))
             manager.cancel(MomoxQueueWorker.NOTIFICATION_ID)
@@ -49,7 +49,7 @@ class MomoxNotificationDeviceTest {
             val first = manager.activeNotifications.firstOrNull { it.id == MomoxQueueWorker.NOTIFICATION_ID }
             assertNotNull("Benachrichtigung erwartet", first)
             val extras = first!!.notification.extras
-            assertEquals("Bücher-Radar: Ankaufsergebnis", extras.getCharSequence("android.title")?.toString())
+            assertEquals("Bücher-Radar: Momox kauft an", extras.getCharSequence("android.title")?.toString())
             assertEquals(MomoxQueueWorker.CHANNEL, first.notification.channelId)
             assertNotNull("Tippen öffnet die App", first.notification.contentIntent)
 
@@ -58,15 +58,14 @@ class MomoxNotificationDeviceTest {
             runWorker()
             assertNull(manager.activeNotifications.firstOrNull { it.id == MomoxQueueWorker.NOTIFICATION_ID })
 
-            // A paused run always reports.
-            dao.saveRun(CheckRun(total = 2, completed = 1, failed = 1, pausedReason = "Momox antwortet nicht", startedAt = now - 1_000, notify = true))
+            // An access problem reports at once.
+            dao.saveRun(CheckRun(total = 2, completed = 1, failed = 1, pausedReason = "Momox verweigert die Anfrage (HTTP 401)", startedAt = now - 1_000, notify = true))
             runWorker()
             val error = manager.activeNotifications.firstOrNull { it.id == MomoxQueueWorker.NOTIFICATION_ID }
-            assertEquals("Prüfung braucht Aufmerksamkeit", error?.notification?.extras?.getCharSequence("android.title")?.toString())
+            assertEquals("Momox-Prüfung klappt nicht", error?.notification?.extras?.getCharSequence("android.title")?.toString())
         } finally {
             manager.cancel(MomoxQueueWorker.NOTIFICATION_ID)
-            shell("pm revoke ${context.packageName} android.permission.POST_NOTIFICATIONS")
-            seeded.forEach { dao.deleteBook(it.id) }
+            seeded.forEach { book -> dao.findByIsbn(book.isbn)?.let { dao.deleteBook(it.id) } }
             savedRun?.let { dao.saveRun(it) }
             prefs.edit().clear().apply {
                 savedPrefs.forEach { (key, value) -> when (value) {

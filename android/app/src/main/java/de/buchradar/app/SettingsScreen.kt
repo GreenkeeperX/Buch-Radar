@@ -45,7 +45,6 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
     var automatic by remember { mutableStateOf(prefs.getBoolean("auto_check", false)) }
     var days by remember { mutableStateOf(prefs.getInt("auto_check_days", 7)) }
     var notifications by remember { mutableStateOf(prefs.getBoolean("notifications", false)) }
-    var every by remember { mutableStateOf(prefs.getBoolean("notify_every_result", false)) }
     var threshold by remember { mutableStateOf(if (prefs.getBoolean("notify_threshold", false)) prefs.getInt("notify_threshold_cents", 1000) else 0) }
     var log by remember { mutableStateOf(AppLog.read(context)) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -105,14 +104,13 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                             item { Text("Android startet die Prüfung bei verfügbarer Verbindung. Der genaue Zeitpunkt kann variieren.", style = MaterialTheme.typography.bodyMedium) }
                         }
                         item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Benachrichtigungen") }
-                        item { SwitchRow("Ergebnisse automatisch melden", notifications) { enabled ->
+                        item { SwitchRow("Melden, wenn neue Bücher ankaufbar sind oder die Schwelle erreicht ist", notifications) { enabled ->
                             if (enabled && Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                             else { notifications = enabled; prefs.edit().putBoolean("notifications", enabled).apply() }
                         } }
                         if (notifications) {
-                            item { ChoiceMenu(if(every) "Jeden Abschluss melden" else "Nur geänderte Ergebnisse", listOf("changes" to "Nur geänderte Ergebnisse", "every" to "Jeden Abschluss melden")) { every = it == "every"; prefs.edit().putBoolean("notify_every_result", every).apply() } }
                             item { ChoiceMenu(if(threshold == 0) "Ohne Mindestwert" else "Ab ${threshold / 100} €", listOf("0" to "Ohne Mindestwert", "1000" to "Ab 10 €", "1500" to "Ab 15 €")) { threshold = it.toInt(); prefs.edit().putBoolean("notify_threshold", threshold > 0).putInt("notify_threshold_cents", threshold).apply() } }
-                            item { Text("10 €: Mindestankaufswert. Die Momox-Bücherseite nennt 15 € für Abholung. Maßgeblich sind die Bedingungen beim Verkauf. Prüfprobleme werden unabhängig vom Mindestwert gemeldet.", style = MaterialTheme.typography.bodyMedium) }
+                            item { Text("10 €: Mindestankaufswert. Die Momox-Bücherseite nennt 15 € für Abholung. Maßgeblich sind die Bedingungen beim Verkauf. Klappt die Prüfung wiederholt nicht, meldet die App das einmal, unabhängig vom Mindestwert.", style = MaterialTheme.typography.bodyMedium) }
                             if (!automatic) item { Text("Für automatische Meldungen auch die regelmäßige Prüfung einschalten.") }
                             if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) item { Text("Android blockiert Benachrichtigungen für diese App.", color = MaterialTheme.colorScheme.error) }
                         }

@@ -2,33 +2,57 @@ package de.buchradar.app
 
 import de.buchradar.app.data.BookEntity
 import de.buchradar.app.data.CheckRun
-import java.security.MessageDigest
 import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
-/** Pure decision whether and what a finished Momox check run reports as a notification. */
+/**
+ * Pure decision whether a finished automatic Momox check reports a notification. It reports only what is worth
+ * acting on: books newly accepted by Momox, the total reaching the threshold for the first time, or a check that
+ * keeps failing (an access problem at once, other failures after two automatic runs in a row).
+ */
 object MomoxNotificationRules {
-    data class Settings(val enabled: Boolean, val permitted: Boolean, val thresholdOn: Boolean, val thresholdCents: Int,
-                        val everyResult: Boolean, val lastSignature: String?)
+    data class Settings(val enabled: Boolean, val permitted: Boolean, val thresholdOn: Boolean, val thresholdCents: Int)
 
-    data class Notice(val title: String, val text: String, val signature: String, val error: Boolean)
+    /** What was last reported, kept in preferences: ISBNs only, never titles. */
+    data class State(val knownIsbns: Set<String> = emptySet(), val aboveThreshold: Boolean = false, val failStreak: Int = 0,
+                     val errorReported: Boolean = false, val lastSuccessAt: Long? = null)
 
-    /**
-     * Null when nothing is reported: the run was not started with notify, notifications are off or not
-     * permitted, the value stays under the threshold (errors and pauses are always reported), or the result
-     * equals the last reported one (unless every result is wanted).
-     */
-    fun decide(run: CheckRun?, books: List<BookEntity>, settings: Settings, now: Long): Notice? {
-        if (run == null || !run.notify || !settings.enabled || !settings.permitted) return null
-        val available = books.filter { it.momoxStatus == "AVAILABLE" && it.lastAttemptStatus != "ERROR" && now - (it.lastCheckedAt ?: 0) < 86_400_000 }
+    data class Notice(val title: String, val text: String, val error: Boolean)
+    data class Decision(val notice: Notice?, val state: State)
+
+    fun decide(run: CheckRun?, books: List<BookEntity>, settings: Settings, state: State, now: Long): Decision {
+        // Manual checks (the user is in the app) never notify and leave the stored state alone.
+        if (run == null || !run.notify) return Decision(null, state)
+        val failed = run.pausedReason != null || (run.completed > 0 && run.failed >= run.completed)
+        if (failed) {
+            val streak = state.failStreak + 1
+            val accessProblem = isAccessProblem(run.pausedReason)
+            val report = (accessProblem || streak >= 2) && !state.errorReported && settings.enabled && settings.permitted
+            val next = state.copy(failStreak = streak, errorReported = state.errorReported || report)
+            if (!report) return Decision(null, next)
+            val since = state.lastSuccessAt?.let { "Seit ${SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY).format(Date(it))} ohne Ergebnis." } ?: "Bisher ohne Ergebnis."
+            val text = if (accessProblem) "Momox lehnt den Zugang ab. Bitte App öffnen." else "$since Bitte App öffnen."
+            return Decision(Notice("Momox-Prüfung klappt nicht", text, error = true), next)
+        }
+        val available = books.filter { it.soldAt == null && it.momoxStatus == "AVAILABLE" && it.lastAttemptStatus != "ERROR" && now - (it.lastCheckedAt ?: 0) < 86_400_000 }
+        val isbns = available.map { it.isbn }.toSet()
         val value = available.sumOf { (it.currentPriceCents ?: 0).toLong() }
-        val hasError = run.pausedReason != null || run.failed > 0
-        if (!hasError && settings.thresholdOn && value < settings.thresholdCents) return null
-        val signatureInput = available.sortedBy { it.isbn }.joinToString { "${it.isbn}:${it.currentPriceCents}" } + "|${run.failed}|${run.pausedReason}"
-        val signature = MessageDigest.getInstance("SHA-256").digest(signatureInput.toByteArray()).joinToString("") { "%02x".format(it) }
-        if (!settings.everyResult && signature == settings.lastSignature) return null
-        val valueText = NumberFormat.getCurrencyInstance(Locale.GERMANY).format(value / 100.0)
-        val text = run.pausedReason ?: "${available.size} ankaufbar · $valueText aktuell bestätigt${if (run.failed > 0) " · ${run.failed} Fehler" else ""}"
-        return Notice(if (hasError) "Prüfung braucht Aufmerksamkeit" else "Bücher-Radar: Ankaufsergebnis", text, signature, hasError)
+        val above = settings.thresholdOn && value >= settings.thresholdCents
+        val newOnes = isbns - state.knownIsbns
+        val crossed = above && !state.aboveThreshold
+        // Disappearing books and price changes update the state silently, so a book that returns counts as new.
+        val next = State(knownIsbns = isbns, aboveThreshold = above, failStreak = 0, errorReported = false, lastSuccessAt = now)
+        if (!settings.enabled || !settings.permitted || (newOnes.isEmpty() && !crossed)) return Decision(null, next)
+        val total = "Momox nimmt jetzt ${books(available.size)} für zusammen ${NumberFormat.getCurrencyInstance(Locale.GERMANY).format(value / 100.0)}."
+        val text = if (newOnes.isEmpty()) total else "${books(newOnes.size)} neu ankaufbar. $total"
+        return Decision(Notice("Bücher-Radar: Momox kauft an", text, error = false), next)
     }
+
+    private fun books(count: Int) = if (count == 1) "1 Buch" else "$count Bücher"
+
+    /** The stored Momox access is missing or refused: the user has to act, so report at once. */
+    fun isAccessProblem(reason: String?): Boolean =
+        reason != null && (reason.contains("verweigert") || reason.contains("nicht eingerichtet") || reason.contains("Zugang", ignoreCase = true))
 }
