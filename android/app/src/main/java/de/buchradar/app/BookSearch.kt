@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import de.buchradar.app.data.BookEntity
 import de.buchradar.app.domain.BookInput
 import de.buchradar.app.domain.BookListQuery
+import de.buchradar.app.domain.BookInputFormat
 import de.buchradar.app.domain.catchingOperation
 import de.buchradar.app.network.BookCatalog
 import de.buchradar.app.network.CatalogAccess
@@ -185,11 +186,13 @@ internal class BookSearch(
             val match = active.firstOrNull { it.isbn == action.isbn } ?: sold.firstOrNull { it.isbn == action.isbn }
             if (match != null) {
                 coverFrame?.recycle()
+                // Calm and in one place: the ISBN goes into the search field, so only this book is shown with the
+                // note right above it; the clear button (×) returns to the whole list.
                 showSold.value = match.soldAt != null
-                input.value = ""
+                input.value = BookInputFormat.autoFormatIsbn(action.isbn)
                 statusFilter.value = BookListQuery.FILTER_ALL
-                scrollToBookId.value = match.id
-                message.value = if (showSold.value) "Dieses Buch liegt im Bereich „Verkauft“." else "Dieses Buch ist bereits in deiner Liste."
+                scrollToBookId.value = null
+                message.value = if (showSold.value) "Dieses Buch ist schon unter „Verkauft“." else "Dieses Buch ist schon in deiner Liste."
                 return
             }
         }

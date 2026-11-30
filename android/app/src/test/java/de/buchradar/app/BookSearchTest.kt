@@ -29,7 +29,7 @@ class BookSearchTest {
         }
     }
 
-    @Test fun duplicateScanFromEitherTabRevealsTheMatchingRow() = runTest {
+    @Test fun duplicateScanShowsOnlyTheMatchingBook() = runTest {
         val search = BookSearch(this)
         val active = BookEntity("9780140328721")
         val sold = BookEntity("9780804429573", soldAt = 1L)
@@ -39,8 +39,11 @@ class BookSearchTest {
             search.statusFilter.value = BookListQuery.FILTER_AVAILABLE
             search.submit(BookInputFormat.classify(search.input.value), listOf(active), listOf(sold)) { error("unexpected insert") }
             assertEquals(match.soldAt != null, search.showSold.value)
-            assertEquals(match.id, search.scrollToBookId.value)
-            assertEquals("", search.input.value)
+            assertNull(search.scrollToBookId.value)
+            // Only this book is shown: its ISBN stands in the search field, the note right above it.
+            assertEquals(BookInputFormat.autoFormatIsbn(match.isbn), search.input.value)
+            assertEquals(1, BookListQuery.apply(listOf(active, sold), search.input.value, BookListQuery.FILTER_ALL, BookListQuery.SORT_RECENT,
+                soldView = search.showSold.value).filter { (it.soldAt != null) == search.showSold.value }.size)
             assertEquals(BookListQuery.FILTER_ALL, search.statusFilter.value)
         }
     }
