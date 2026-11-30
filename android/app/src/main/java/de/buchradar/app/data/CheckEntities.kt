@@ -28,7 +28,7 @@ data class CheckHistory(
     /** Number of offers behind [priceCents] for listing sources such as booklooker; null for buy-back offers. */
     val offers: Int? = null
 ) {
-    companion object { const val SOURCE_MOMOX = "momox"; const val SOURCE_BOOKLOOKER = "booklooker" }
+    companion object { const val SOURCE_MOMOX = "momox"; const val SOURCE_BOOKLOOKER = "booklooker"; const val SOURCE_REBUY = "rebuy" }
 }
 
 @Entity(tableName = "check_run")

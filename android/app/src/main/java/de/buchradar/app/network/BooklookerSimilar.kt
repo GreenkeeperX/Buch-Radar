@@ -18,7 +18,7 @@ object BooklookerSimilar {
         prefs.getString(cacheKey, null)?.split('|', limit = 2)?.let { (at, line) ->
             if (System.currentTimeMillis() - (at.toLongOrNull() ?: 0L) < DAY) return line.ifEmpty { null }
         }
-        val answer = try { BooklookerSource.search(context, title, author) } catch (_: BooklookerStop) { null } ?: return null
+        val answer = try { BooklookerSource.search(context, title, author) } catch (_: SourceStop) { null } ?: return null
         val hits = answer.value ?: return null
         val line = Booklooker.similarDetail(Booklooker.similar(title, author, hits))
         prefs.edit().putString(cacheKey, "${System.currentTimeMillis()}|${line.orEmpty()}").apply()

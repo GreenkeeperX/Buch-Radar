@@ -195,6 +195,8 @@ class MainActivity : ComponentActivity() {
                 val offersByIsbn = remember(offerHistory) { offerHistory.groupBy { it.isbn } }
                 val booklookerRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER).collectAsState(initial = emptyList())
                 val booklookerByIsbn = remember(booklookerRows) { booklookerRows.associateBy { it.isbn } }
+                val rebuyRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_REBUY).collectAsState(initial = emptyList())
+                val rebuyByIsbn = remember(rebuyRows) { rebuyRows.associateBy { it.isbn } }
                 val bookListState = rememberLazyListState()
                 var filterMenuOpen by remember { mutableStateOf(false) }
                 // While typing (field focused and keyboard shown), the navigation steps aside so the bottom
@@ -867,9 +869,15 @@ class MainActivity : ComponentActivity() {
                                         onMomoxCheck = { runMomoxCheck(listOf(book)) },
                                         onMarkSold = { markSold(listOf(book.id)) },
                                         best = offersByIsbn[book.isbn]?.let { de.buchradar.app.domain.BestPrice.of(it, de.buchradar.app.domain.BookListQuery.offeredCents(book)) },
-                                        elsewhere = de.buchradar.app.domain.Elsewhere.note(de.buchradar.app.domain.BookListQuery.offeredCents(book),
-                                            booklookerByIsbn[book.isbn]?.let { de.buchradar.app.network.Booklooker.clearlyAbove(it.checkedAt, it.offers, it.priceCents,
-                                                de.buchradar.app.domain.BookListQuery.offeredCents(book), System.currentTimeMillis()) } == true)
+                                        elsewhere = run {
+                                            val now = System.currentTimeMillis()
+                                            val momox = de.buchradar.app.domain.BookListQuery.offeredCents(book)
+                                            de.buchradar.app.domain.Elsewhere.note(momox, book.lastCheckedAt,
+                                                listOfNotNull(rebuyByIsbn[book.isbn]?.takeIf { it.status == "BUYS" && it.priceCents != null }
+                                                    ?.let { de.buchradar.app.domain.Elsewhere.BuyBack("rebuy", it.priceCents!!, it.checkedAt) }),
+                                                booklookerByIsbn[book.isbn]?.let { de.buchradar.app.network.Booklooker.clearlyAbove(it.checkedAt, it.offers, it.priceCents, momox, now) } == true,
+                                                now)
+                                        }
                                     )
                                 }
                             }

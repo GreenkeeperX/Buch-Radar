@@ -67,6 +67,8 @@ fun BookDetailsScreen(
     }
     val booklookerRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER).collectAsState(initial = emptyList())
     val booklookerRow = booklookerRows.firstOrNull { book.isbn.isNotBlank() && it.isbn == book.isbn && it.status != "INVALID" }
+    val rebuyRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_REBUY).collectAsState(initial = emptyList())
+    val rebuyRow = rebuyRows.firstOrNull { book.isbn.isNotBlank() && it.isbn == book.isbn }
     var booklookerSimilar by remember(book.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(book.id, book.title, book.author) {
         booklookerSimilar = if (book.isbn.isBlank() && book.soldAt == null)
@@ -130,6 +132,17 @@ fun BookDetailsScreen(
                     de.buchradar.app.network.Booklooker.detail(de.buchradar.app.network.Booklooker.Overview(row.offers ?: 0, row.offers ?: 0, row.priceCents)) +
                         " Stand " + java.text.SimpleDateFormat("dd.MM.", java.util.Locale.GERMANY).format(java.util.Date(row.checkedAt))
                 } ?: booklookerSimilar
+                val rebuyLine = rebuyRow?.let { row ->
+                    val at = java.text.SimpleDateFormat("dd.MM. HH:mm", java.util.Locale.GERMANY).format(java.util.Date(row.checkedAt))
+                    when (row.status) {
+                        "BUYS" -> "Ankauf bei rebuy: ${de.buchradar.app.network.Booklooker.euro(row.priceCents ?: 0)} (Stand $at)."
+                        "NOT_BUYING" -> "rebuy kauft dieses Buch derzeit nicht an (Stand $at)."
+                        else -> null
+                    }
+                }
+                if (book.soldAt == null && rebuyLine != null) item {
+                    Text(rebuyLine, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (book.soldAt == null && booklookerLine != null) item {
                     Text(booklookerLine, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

@@ -18,7 +18,7 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** A booklooker request that should stop the current refresh; [pauseMillis] is the rest period. */
-class BooklookerStop(message: String, val pauseMillis: Long) : Exception(message)
+class SourceStop(message: String, val pauseMillis: Long) : Exception(message)
 
 /**
  * Client for booklooker's official REST API 2.0. Off without an API key. The session token is kept in memory
@@ -83,7 +83,7 @@ object BooklookerSource {
         SourceHealth.failure(context, "booklooker", text)
         pause(context, pause)
         token = null
-        return BooklookerStop("booklooker: $text", pause)
+        return SourceStop("booklooker: $text", pause)
     }
 
     /**

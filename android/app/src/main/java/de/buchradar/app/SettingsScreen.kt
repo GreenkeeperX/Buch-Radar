@@ -44,6 +44,7 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
     var page by rememberSaveable { mutableStateOf("settings") }
     var automatic by remember { mutableStateOf(prefs.getBoolean("auto_check", false)) }
     var days by remember { mutableStateOf(prefs.getInt("auto_check_days", 7)) }
+    var otherBuyers by remember { mutableStateOf(prefs.getBoolean("other_buyers", true)) }
     var notifications by remember { mutableStateOf(prefs.getBoolean("notifications", false)) }
     var threshold by remember { mutableStateOf(if (prefs.getBoolean("notify_threshold", false)) prefs.getInt("notify_threshold_cents", 1000) else 0) }
     var log by remember { mutableStateOf(AppLog.read(context)) }
@@ -105,6 +106,8 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                             item { ChoiceMenu(if(days == 1) "Täglich" else "Wöchentlich", listOf("1" to "Täglich", "7" to "Wöchentlich")) { days = it.toInt(); prefs.edit().putInt("auto_check_days", days).apply(); MomoxWorkScheduler.configure(context, true, days) } }
                             item { Text("Android startet die Prüfung bei verfügbarer Verbindung. Der genaue Zeitpunkt kann variieren.", style = MaterialTheme.typography.bodyMedium) }
                         }
+                        item { SwitchRow("Auch rebuy-Ankaufspreise vergleichen", otherBuyers) { otherBuyers = it; prefs.edit().putBoolean("other_buyers", it).apply(); if (it) BooklookerRefresh.schedule(context) } }
+                        item { Text("Höchstens einmal täglich, nur ISBNs deiner Bücher. rebuy bietet dafür keine offizielle Schnittstelle; bei einer Sperre pausiert die App diese Quelle.", style = MaterialTheme.typography.bodyMedium) }
                         item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Benachrichtigungen") }
                         item { SwitchRow("Melden, wenn neue Bücher ankaufbar sind oder die Schwelle erreicht ist", notifications) { enabled ->
                             if (enabled && Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) permission.launch(Manifest.permission.POST_NOTIFICATIONS)

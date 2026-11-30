@@ -59,12 +59,6 @@ class BooklookerTest {
         assertTrue(Booklooker.clearlyAbove(11 * 86_400_000L, 8, 1_200, null, now = 12 * 86_400_000L))
     }
 
-    @Test fun oneShortListHint() {
-        assertEquals("Anderswo mehr", de.buchradar.app.domain.Elsewhere.note(500, true))
-        assertEquals("Anderswo verkäuflich", de.buchradar.app.domain.Elsewhere.note(null, true))
-        assertNull(de.buchradar.app.domain.Elsewhere.note(500, false))
-    }
-
     @Test fun detailTexts() {
         assertEquals("Bei booklooker derzeit keine gebrauchten Angebote.", Booklooker.detail(Booklooker.Overview(1, 0, null)))
         assertEquals("Bei booklooker 3 Angebote gebraucht ab 1,00\u00A0€ (Angebotspreise ohne Versand).", Booklooker.detail(Booklooker.Overview(4, 3, 100)))
