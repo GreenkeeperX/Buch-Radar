@@ -26,21 +26,30 @@ class EbayPriceHintTest {
     @Test fun outlierAndForeignCurrencyAreIgnored() = runBlocking {
         val api = FakeApi(sample)
         val summary = EbayPriceSource("app", "cert", lazy { api }).summary("9780140328721")!!
-        assertEquals(5, summary.count) // 120 € outlier and the GBP offer are left out
-        assertEquals(800, summary.medianCents)
-        assertTrue(summary.lowCents in 700..760 && summary.highCents in 840..900)
+        assertEquals(6, summary.count) // 120 € outlier, the lot and the GBP offer are left out
+        assertEquals(790, summary.medianCents)
+        assertTrue(summary.lowCents in 720..760)
     }
 
-    @Test fun hintWhenMomoxPaysNothingOrLittle() {
-        val summary = EbayPriceHint.Summary(5, 720, 850, 800)
-        assertEquals("Bei eBay gebraucht 5 Angebote, meist 7 € bis 9 € (Angebotspreise). Woanders anbieten lohnt sich vielleicht.",
+    @Test fun hintNamesLowerQuartileOnlyWithAClearGap() {
+        val summary = EbayPriceHint.Summary(6, 1_250, 1_600, 1_400)
+        assertEquals("Bei eBay gebraucht 6 Angebote ab etwa 12 € (Angebotspreise). Woanders anbieten lohnt sich vielleicht.",
             EbayPriceHint.hint(summary, null))
-        assertTrue(EbayPriceHint.hint(summary, 200) != null) // 2 € < 30 % of 8 €
-        assertNull(EbayPriceHint.hint(summary, 300))           // 3 € is not clearly less
+        assertTrue(EbayPriceHint.hint(summary, 700) != null)   // 12,50 € ≥ 7 € + 5 €
+        assertNull(EbayPriceHint.hint(summary, 800))            // gap under 5 €
+        assertNull(EbayPriceHint.hint(EbayPriceHint.Summary(6, 450, 600, 500), null)) // under 5 € in total
     }
 
-    @Test fun fewOffersGiveOnlyAWeakHint() =
-        assertEquals("Bei eBay vereinzelt angeboten.", EbayPriceHint.hint(EbayPriceHint.summarize(listOf(900, 1200)), null))
+    @Test fun fewOffersGiveNoPrice() {
+        assertEquals("Bei eBay vereinzelt angeboten.", EbayPriceHint.hint(EbayPriceHint.summarize(listOf(900, 1200, 1500, 2000)), null))
+        assertNull(EbayPriceHint.hint(EbayPriceHint.summarize(listOf(900, 1200)), 100))
+    }
+
+    @Test fun lotsAreRecognised() {
+        listOf("Konvolut 5 Romane", "Bücherpaket", "Sammlung Klassiker", "Set aus 3 Bänden", "10 Bücher Krimi", "3 x Bücher")
+            .forEach { assertTrue(it, EbayPriceHint.isLot(it)) }
+        listOf("Der Vorleser", "Settembrini", "Das Paketboot").forEach { assertTrue(it, !EbayPriceHint.isLot(it)) }
+    }
 
     @Test fun noOffersNoHint() = assertNull(EbayPriceHint.hint(EbayPriceHint.summarize(emptyList()), null))
 

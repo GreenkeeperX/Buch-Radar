@@ -9,9 +9,15 @@ import kotlin.math.roundToInt
  * prices, so the hint only says that offering the book elsewhere might be worth it.
  */
 object EbayPriceHint {
-    const val MIN_COMPARABLE = 3
-    /** Momox pays clearly less when its offer is below this share of the eBay median. */
-    const val MOMOX_SHARE = 0.30
+    /** A price is named only from this many comparable used offers of the exact ISBN. */
+    const val MIN_COMPARABLE = 5
+    /** The lower quartile must be at least this much above the Momox offer (or above 0 without offer). */
+    const val MIN_GAP_CENTS = 500
+
+    private val lotWords = Regex("(?i)konvolut|\\bpaket\\b|sammlung|\\bset\\b|\\d+\\s*(x\\s*)?bücher|bücherpaket|\\blot\\b")
+
+    /** Lots and bundles are not comparable with one book. */
+    fun isLot(title: String?): Boolean = title != null && lotWords.containsMatchIn(title)
 
     data class Summary(val count: Int, val lowCents: Int, val highCents: Int, val medianCents: Int)
 
@@ -25,15 +31,15 @@ object EbayPriceHint {
         return Summary(kept.size, quantile(kept, 0.25).roundToInt(), quantile(kept, 0.75).roundToInt(), median(kept))
     }
 
-    /** Text for the book details, or null when nothing is worth saying. */
+    /**
+     * Text for the book details, or null when nothing is worth saying. With enough offers it names the lower
+     * quartile ("ab etwa"), and only when that is clearly above what Momox pays.
+     */
     fun hint(summary: Summary?, momoxOfferCents: Int?): String? {
         if (summary == null) return null
-        if (momoxOfferCents != null && momoxOfferCents >= summary.medianCents * MOMOX_SHARE) return null
-        if (summary.count < MIN_COMPARABLE) return "Bei eBay vereinzelt angeboten."
-        // Whole euros, rounded outwards so the range never claims more precision than asking prices have.
-        val low = euro(summary.lowCents / 100 * 100); val high = euro((summary.highCents + 99) / 100 * 100)
-        val range = if (low == high) "meist $low" else "meist $low bis $high"
-        return "Bei eBay gebraucht ${summary.count} Angebote, $range (Angebotspreise). Woanders anbieten lohnt sich vielleicht."
+        if (summary.count < MIN_COMPARABLE) return if (momoxOfferCents == null) "Bei eBay vereinzelt angeboten." else null
+        if (summary.lowCents < (momoxOfferCents ?: 0) + MIN_GAP_CENTS) return null
+        return "Bei eBay gebraucht ${summary.count} Angebote ab etwa ${euro(summary.lowCents / 100 * 100)} (Angebotspreise). Woanders anbieten lohnt sich vielleicht."
     }
 
     /** Ask eBay only for books with an ISBN that Momox does not buy or pays little for (below 3 €). */

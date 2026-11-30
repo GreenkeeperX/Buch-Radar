@@ -18,7 +18,7 @@ import retrofit2.http.Query
 
 data class EbayToken(val access_token: String, val expires_in: Long)
 data class EbayPrice(val value: String?, val currency: String?)
-data class EbayItem(val price: EbayPrice?, val condition: String?)
+data class EbayItem(val price: EbayPrice?, val condition: String?, val title: String? = null)
 data class EbaySearch(val itemSummaries: List<EbayItem>?)
 
 interface EbayApi {
@@ -69,7 +69,7 @@ class EbayPriceSource(
             withTimeoutOrNull(10_000) {
                 val bearer = "Bearer " + bearer()
                 api.value.search(bearer, isbn13).itemSummaries.orEmpty()
-                    .filter { it.price?.currency == "EUR" }
+                    .filter { it.price?.currency == "EUR" && !EbayPriceHint.isLot(it.title) }
                     .mapNotNull { it.price?.value?.toDoubleOrNull()?.let { euro -> (euro * 100).toInt() } }
             }
         } ?: return null
