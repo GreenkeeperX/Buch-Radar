@@ -30,4 +30,11 @@ object FrakturFallback {
     /** Central part of a photo of one book (80 % width, middle 60 % height). */
     fun centreRect(width: Int, height: Int): Rect =
         Rect((width * 0.1).toInt(), (height * 0.2).toInt(), (width * 0.9).toInt().coerceAtLeast(1), (height * 0.8).toInt().coerceAtLeast(1))
+
+    /**
+     * "Alte Schrift lesen" on the frozen photo: in Auto and Buch mode for every photo that is not read as a shelf,
+     * whatever the normal recognition found; never in Regal mode and not while the photo is still being read.
+     */
+    fun offerOnPhoto(mode: de.buchradar.app.scanner.ScannerMode, photoTaken: Boolean, shelfResult: Boolean, reading: Boolean, busy: Boolean): Boolean =
+        mode != de.buchradar.app.scanner.ScannerMode.SHELF && photoTaken && reading && !shelfResult && !busy
 }

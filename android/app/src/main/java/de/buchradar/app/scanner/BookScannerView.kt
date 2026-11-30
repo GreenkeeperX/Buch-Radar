@@ -237,7 +237,9 @@ fun BookScannerView(
         observed = current?.shelfTexts?.joinToString(" · ") ?: current?.text.orEmpty(),
         shelf = current?.shelfTexts != null, finalizing = busy, modifier = modifier,
         oldScriptSlot = onOldScriptPhoto != null && mode != ScannerMode.SHELF && correction == null,
-        oldScriptOffer = singleResult && current?.text?.isBlank() == true,
+        // Fraktur often yields letter salad rather than no text, so every frozen single-book photo may be read again.
+        oldScriptOffer = de.buchradar.app.fraktur.FrakturFallback.offerOnPhoto(mode, photoTaken = photo != null, shelfResult = current?.shelfTexts != null,
+            reading = current != null, busy = busy),
         hasPhoto = photo != null,
         onShutter = { if (photo != null) retake() else takePhoto() },
         onOldScript = {
