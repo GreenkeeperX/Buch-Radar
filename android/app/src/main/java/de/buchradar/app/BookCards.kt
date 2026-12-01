@@ -338,15 +338,15 @@ internal fun EditBookDialog(
     )
 }
 
-/** "★ Höchststand" (gold) or "unter Höchststand" of Momox' own history (muted red): the colour only repeats what the words say. */
+/** "★ Bestpreis" (gold) or "unter Bestpreis" of Momox' own history (muted red): the colour only repeats what the words say. */
 @Composable
 internal fun BestPriceMark(best: de.buchradar.app.domain.BestPrice.Status, long: Boolean = false) {
     val dark = androidx.compose.foundation.isSystemInDarkTheme()
     val gold = if (dark) androidx.compose.ui.graphics.Color(0xFFF2C14E) else androidx.compose.ui.graphics.Color(0xFF8A6200)
     val text = when {
-        best.atBest -> if (long) "★ Momox-Höchststand" else "★ Höchststand"
-        long -> "${formatEuro(best.belowCents.toLong())} unter Momox-Höchststand vom ${java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.GERMANY).format(java.util.Date(best.bestAt))} (${formatEuro(best.bestCents.toLong())})"
-        else -> "unter Höchststand"
+        best.atBest -> "★ Bestpreis"
+        long -> "${formatEuro(best.belowCents.toLong())} unter Momox-Bestpreis vom ${java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.GERMANY).format(java.util.Date(best.bestAt))} (${formatEuro(best.bestCents.toLong())})"
+        else -> "unter Bestpreis"
     }
     Text(text, style = MaterialTheme.typography.labelLarge, color = if (best.atBest) gold else MaterialTheme.colorScheme.error)
 }

@@ -923,7 +923,9 @@ class MainActivity : ComponentActivity() {
                                         onMomoxCheck = { runMomoxCheck(listOf(book)) },
                                         onMarkSold = { markSold(listOf(book.id)) },
                                         buyerPrice = buyerPrice,
-                                        best = offersByIsbn[book.isbn]?.let { de.buchradar.app.domain.BestPrice.of(it, de.buchradar.app.domain.BookListQuery.offeredCents(book)) },
+                                        // The star refers to Momox' own history; it is left out when another confirmed buyer pays more.
+                                        best = offersByIsbn[book.isbn]?.let { de.buchradar.app.domain.BestPrice.of(it, de.buchradar.app.domain.BookListQuery.offeredCents(book)) }
+                                            ?.takeIf { status -> !status.atBest || bestBuyerOf(book)?.source.let { it == null || it == "momox" } },
                                         elsewhere = if (book.isbn.isBlank()) {
                                             // Without ISBN only marketplace matches by title and author: never certain.
                                             (booklookerByIsbn[de.buchradar.app.network.Booklooker.bookKey(book.id)]?.takeIf { (it.offers ?: 0) > 0 && System.currentTimeMillis() - it.seenAt <= 3 * 86_400_000L }
