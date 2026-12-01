@@ -41,16 +41,16 @@ class RebuyTest {
         val day = 24 * 3_600_000L
         val now = 10 * day
         val rebuy = listOf(Elsewhere.BuyBack("rebuy", 400, now - 1_000))
-        assertEquals(Elsewhere.Note("Mehr bei ", "rebuy", sure = true), Elsewhere.note(250, now - 1_000, rebuy, false, now))
-        assertNull(Elsewhere.note(350, now - 1_000, rebuy, false, now))
-        // 0,15 € vs 0,55 €: 25 % rule met but under 0,50 € gap → no hint; 0,15 € vs 0,70 € → hint.
-        assertNull(Elsewhere.note(15, now - 1_000, listOf(Elsewhere.BuyBack("Resell-Radar", 55, now - 1_000)), false, now))
-        assertEquals("Mehr bei Resell-Radar", Elsewhere.note(15, now - 1_000, listOf(Elsewhere.BuyBack("Resell-Radar", 70, now - 1_000)), false, now)!!.text)
-        assertNull(Elsewhere.note(400, now - 1_000, listOf(Elsewhere.BuyBack("x", 460, now - 1_000)), false, now))  // +0,60 € but only 15 %
+        assertEquals("+1,50 € bei rebuy", Elsewhere.note(250, now - 1_000, rebuy, false, now)!!.text)
+        // Any amount more than Momox counts now (no minimum gap).
+        assertEquals("+0,40 € bei Resell-Radar", Elsewhere.note(15, now - 1_000, listOf(Elsewhere.BuyBack("Resell-Radar", 55, now - 1_000)), false, now)!!.text)
+        assertNull(Elsewhere.note(400, now - 1_000, rebuy, false, now))
         assertNull(Elsewhere.note(250, now - 2 * day, rebuy, false, now))
-        assertEquals(Elsewhere.Note("Ankauf bei ", "rebuy", sure = true), Elsewhere.note(null, now - 1_000, rebuy, true, now))
+        assertEquals(Elsewhere.Note("Ankauf bei ", "rebuy", sure = true), Elsewhere.note(null, now - 1_000, rebuy, false, now))
         assertNull(Elsewhere.note(null, now, listOf(Elsewhere.BuyBack("rebuy", 400, now - 2 * day)), false, now))
         assertEquals(Elsewhere.Note("Anderswo verkäuflich", null, sure = false), Elsewhere.note(null, now, emptyList(), true, now))
         assertEquals("Anderswo evtl. mehr", Elsewhere.note(500, now, emptyList(), true, now)!!.text)
+        // Peter-Doig case: Momox 0,15 €, Resell-Radar 0,55 €, marketplace clearly above the best buyer → amber wins.
+        assertEquals("Anderswo evtl. mehr", Elsewhere.note(15, now - 1_000, listOf(Elsewhere.BuyBack("Resell-Radar", 55, now - 1_000)), true, now)!!.text)
     }
 }

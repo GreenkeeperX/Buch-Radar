@@ -904,6 +904,32 @@ class MainActivity : ComponentActivity() {
                                             .map { de.buchradar.app.domain.BuyerGroups.Best(it.source, it.buyer ?: de.buchradar.app.network.Buyers.label(it.source), it.priceCents!!) }
                                     return candidates.maxByOrNull { it.cents }
                                 }
+                                // Sales plan over all active books (not only the visible ones).
+                                val planLabels = mutableMapOf("momox" to "Momox")
+                                val plan = run {
+                                    val offers = books.filter { it.soldAt == null && it.isbn.isNotBlank() }.associate { book ->
+                                        val freshLimit = de.buchradar.app.domain.Staleness.limitMillis(BooklookerRefresh.intervalMillis(context))
+                                        val momox = de.buchradar.app.domain.BookListQuery.offeredCents(book)?.takeIf { book.lastCheckedAt != null && System.currentTimeMillis() - book.lastCheckedAt <= freshLimit }
+                                        val bought = buyersByIsbn[book.isbn].orEmpty().filter { it.status == "BUYS" && it.priceCents != null && System.currentTimeMillis() - it.seenAt <= freshLimit }
+                                        val marks = marksByIsbn[book.isbn].orEmpty()
+                                        val checked = de.buchradar.app.domain.OfferCheck.statuses(
+                                            listOf(de.buchradar.app.domain.OfferCheck.Offer("momox", momox)) + bought.map { de.buchradar.app.domain.OfferCheck.Offer(it.source, it.priceCents) },
+                                            marks.filter { it.mark == de.buchradar.app.data.OfferMark.IGNORE }.map { it.source }.toSet(),
+                                            marks.filter { it.mark == de.buchradar.app.data.OfferMark.CONFIRM }.associate { it.source to it.priceCents },
+                                            booklookerByIsbn[book.isbn]?.takeIf { (it.offers ?: 0) > 0 }?.priceCents)
+                                        val map = mutableMapOf<String, Int>()
+                                        if (momox != null && checked["momox"] == de.buchradar.app.domain.OfferCheck.Status.OK) map["momox"] = momox
+                                        bought.filter { checked[it.source] == de.buchradar.app.domain.OfferCheck.Status.OK }.forEach {
+                                            map[it.source] = it.priceCents!!; planLabels[it.source] = it.buyer ?: de.buchradar.app.network.Buyers.label(it.source)
+                                        }
+                                        book.id to map
+                                    }.filterValues { it.isNotEmpty() }
+                                    val minimums = de.buchradar.app.domain.SalesPlan.DEFAULT_MINIMUMS +
+                                        offers.values.flatMap { it.keys }.distinct().mapNotNull { src -> BooklookerRefresh.minCents(context, src)?.let { src to it } }
+                                    de.buchradar.app.domain.SalesPlan.plan(offers, minimums)
+                                }
+                                de.buchradar.app.domain.SalesPlan.current = plan
+                                de.buchradar.app.domain.SalesPlan.labels = planLabels
                                 @Composable
                                 fun card(book: BookEntity, buyerPrice: Pair<String, Int>? = null) {
                                     BookCard(
@@ -941,25 +967,33 @@ class MainActivity : ComponentActivity() {
                                                 marks.filter { it.mark == de.buchradar.app.data.OfferMark.IGNORE }.map { it.source }.toSet(),
                                                 marks.filter { it.mark == de.buchradar.app.data.OfferMark.CONFIRM }.associate { it.source to it.priceCents },
                                                 booklookerByIsbn[book.isbn]?.takeIf { (it.offers ?: 0) > 0 }?.priceCents)
+                                            val planned = plan.assignments[book.id]?.buyer
                                             de.buchradar.app.domain.Elsewhere.note(momox, book.lastCheckedAt,
-                                                bought.filter { checked[it.source] == de.buchradar.app.domain.OfferCheck.Status.OK }
+                                                bought.filter { checked[it.source] == de.buchradar.app.domain.OfferCheck.Status.OK && (planned == null || it.source == planned) }
                                                     .map { de.buchradar.app.domain.Elsewhere.BuyBack(it.buyer ?: de.buchradar.app.network.Buyers.label(it.source), it.priceCents!!, it.seenAt) },
-                                                booklookerByIsbn[book.isbn]?.let { de.buchradar.app.network.Booklooker.clearlyAbove(it.seenAt, it.offers, it.priceCents, momox, now,
-                                                    de.buchradar.app.domain.Staleness.limitMillis(BooklookerRefresh.intervalMillis(context))) } == true ||
-                                                    de.buchradar.app.network.Kleinanzeigen.clearlyAbove(kleinanzeigenByKey[book.isbn], momox),
+                                                // Marketplace hints are measured against the best confirmed buy-back offer, not only Momox.
+                                                run {
+                                                    val reference = listOfNotNull(momox, plan.assignments[book.id]?.cents).maxOrNull()
+                                                    booklookerByIsbn[book.isbn]?.let { de.buchradar.app.network.Booklooker.clearlyAbove(it.seenAt, it.offers, it.priceCents, reference, now,
+                                                        de.buchradar.app.domain.Staleness.limitMillis(BooklookerRefresh.intervalMillis(context))) } == true ||
+                                                        de.buchradar.app.network.Kleinanzeigen.clearlyAbove(kleinanzeigenByKey[book.isbn], reference)
+                                                },
                                                 now)
                                         }
                                     )
                                 }
                                 if (sortMode == BookListQuery.SORT_BUYER && !showSoldBooks) {
-                                    val groups = de.buchradar.app.domain.BuyerGroups.of(visibleBooks, ::bestBuyerOf) { book ->
+                                    val groups = de.buchradar.app.domain.BuyerGroups.of(visibleBooks, { book ->
+                                        plan.assignments[book.id]?.let { a -> de.buchradar.app.domain.BuyerGroups.Best(a.buyer, planLabels[a.buyer] ?: a.buyer, a.cents) }
+                                    }) { book ->
                                         (booklookerByIsbn[book.isbn.ifBlank { de.buchradar.app.network.Booklooker.bookKey(book.id) }]?.offers ?: 0) > 0
                                     }
                                     groups.forEach { group ->
                                         item(key = "group:${group.key}") { BuyerGroupHeader(group.label, group.items.size, group.sumCents,
-                                            if (group.key.startsWith("__") || group.key == "momox") null else BooklookerRefresh.minCents(context, group.key)) }
+                                            if (group.key.startsWith("__")) null else plan.totals.firstOrNull { it.buyer == group.key }?.minCents,
+                                            source = group.key.takeIf { !it.startsWith("__") }) }
                                         items(group.items, key = { "book:${it.id}" }) { book ->
-                                            card(book, bestBuyerOf(book)?.takeIf { it.source != "momox" }?.let { it.label to it.cents })
+                                            card(book, plan.assignments[book.id]?.takeIf { it.buyer != "momox" }?.let { (planLabels[it.buyer] ?: it.buyer) to it.cents })
                                         }
                                     }
                                 } else items(visibleBooks, key = { "book:${it.id}" }) { book -> card(book) }

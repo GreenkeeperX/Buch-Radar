@@ -12,25 +12,32 @@ object Elsewhere {
     const val MAYBE_SELLABLE = "Anderswo evtl. verkäuflich"
     const val FRESH_MILLIS = 24 * 3_600_000L
     /** Another buyer must pay at least this much more than Momox, and at least [MIN_BUYBACK_SHARE] more. */
-    const val MIN_BUYBACK_GAP_CENTS = 50
-    const val MIN_BUYBACK_SHARE = 1.25
+    const val MIN_BUYBACK_GAP_CENTS = 1
+    const val MIN_BUYBACK_SHARE = 1.0
 
     /** A cash buy-back offer of another buyer, e.g. rebuy. */
     data class BuyBack(val buyer: String, val cents: Int, val at: Long)
 
     /** [prefix] in normal type, then [buyer] emphasised; [sure] = confirmed buy-back price (green), else amber. */
-    data class Note(val prefix: String, val buyer: String?, val sure: Boolean) {
-        val text get() = prefix + buyer.orEmpty()
+    /** [gainCents]: "+0,40 € bei X" (amount emphasised); without it "Ankauf bei X" (buyer emphasised). */
+    data class Note(val prefix: String, val buyer: String?, val sure: Boolean, val gainCents: Int? = null) {
+        val text get() = if (gainCents != null) "+${euro(gainCents)} bei ${buyer.orEmpty()}" else prefix + buyer.orEmpty()
     }
 
+    fun euro(cents: Int): String = java.text.NumberFormat.getCurrencyInstance(java.util.Locale.GERMANY).format(cents / 100.0).replace('\u00A0', ' ')
+
+    /**
+     * One hint per book. [marketplaceAbove] must already be measured against the best confirmed buyer (not only
+     * Momox): a marketplace clearly above every buy-back offer wins; otherwise a buyer paying more than Momox does.
+     */
     fun note(momoxOfferCents: Int?, momoxCheckedAt: Long?, buyBacks: List<BuyBack>, marketplaceAbove: Boolean, now: Long, freshMillis: Long = FRESH_MILLIS): Note? {
+        if (marketplaceAbove) return Note(if (momoxOfferCents == null && buyBacks.none { now - it.at <= freshMillis }) SELLABLE else MAYBE_MORE, null, sure = false)
         val best = buyBacks.filter { now - it.at <= freshMillis && it.cents > 0 }.maxByOrNull { it.cents }
         if (momoxOfferCents == null && best != null) return Note("Ankauf bei ", best.buyer, sure = true)
         val momoxFresh = momoxCheckedAt != null && now - momoxCheckedAt <= freshMillis
         if (momoxOfferCents != null && momoxFresh && best != null && best.cents >= momoxOfferCents + MIN_BUYBACK_GAP_CENTS && best.cents >= momoxOfferCents * MIN_BUYBACK_SHARE)
-            return Note("Mehr bei ", best.buyer, sure = true)
-        if (!marketplaceAbove) return null
-        return Note(if (momoxOfferCents == null) SELLABLE else MAYBE_MORE, null, sure = false)
+            return Note("", best.buyer, sure = true, gainCents = best.cents - momoxOfferCents)
+        return null
     }
 }
 

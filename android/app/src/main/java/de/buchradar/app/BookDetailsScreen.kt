@@ -158,6 +158,18 @@ fun BookDetailsScreen(
                     val bestCents = offers.filter { it.check == de.buchradar.app.domain.OfferCheck.Status.OK && !it.stale }.mapNotNull { it.cents }.filter { it > 0 }.maxOrNull()
                     item { HorizontalDivider(); SectionTitle("Ankäufer") }
                     item { OfferSummary(offers) }
+                    // Where the sales plan puts this book, with the reason when that is not its single best offer.
+                    de.buchradar.app.domain.SalesPlan.current?.let { plan ->
+                        val planned = plan.assignments[book.id]
+                        val single = offers.filter { (it.cents ?: 0) > 0 && it.check == de.buchradar.app.domain.OfferCheck.Status.OK && !it.stale }.maxByOrNull { it.cents!! }
+                        val text = when {
+                            planned == null -> null
+                            single != null && single.source != planned.buyer ->
+                                "Im Verkaufsplan: bei ${de.buchradar.app.domain.SalesPlan.labels[planned.buyer] ?: planned.buyer} – ${single.name} zahlt mehr, erreicht aber den Mindestwert nicht."
+                            else -> "Im Verkaufsplan: bei ${de.buchradar.app.domain.SalesPlan.labels[planned.buyer] ?: planned.buyer}."
+                        }
+                        if (text != null) item { Text(text, style = MaterialTheme.typography.bodyMedium) }
+                    }
                     items(offers, key = { "offer_" + it.name }) { offer ->
                         BuyerOfferRow(offer, bestCents, onMark = { mark ->
                             scope.launch {

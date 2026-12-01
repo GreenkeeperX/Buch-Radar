@@ -93,7 +93,10 @@ fun BuyerOfferRow(offer: BuyerOffer, bestCents: Int?, onMark: ((String?) -> Unit
         Row(Modifier.weight(1f).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(12.dp).clip(CircleShape).background(color))
             Column(Modifier.weight(1f)) {
-                Text(offer.name, style = MaterialTheme.typography.bodyLarge, color = if (ignored) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (offer.source.isNotEmpty()) Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(de.buchradar.app.ui.BuyerColors.of(offer.source)))
+                    Text(offer.name, style = MaterialTheme.typography.bodyLarge, color = if (ignored) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface)
+                }
                 offer.at?.let { Text((if (offer.stale) "Stand vom " else "Stand ") + stand(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 offer.minCents?.let { min -> MinimumLine(min, offer.totalCents) }
             }
@@ -119,11 +122,11 @@ fun MinimumLine(minCents: Int, totalCents: Int?) {
     val status = LocalStatusColors.current
     val total = totalCents ?: 0
     val reached = total >= minCents
+    // Colour only on the short status words and amounts, the rest in normal text colour.
     val text = androidx.compose.ui.text.buildAnnotatedString {
-        append("Mindestwert ")
-        withStyle(androidx.compose.ui.text.SpanStyle(color = if (reached) status.success else status.caution, fontWeight = FontWeight.SemiBold)) {
-            append(euro(minCents)); append(if (reached) " erreicht" else ", noch ${euro(minCents - total)} fehlen")
-        }
+        append("Mindestwert ${euro(minCents)}")
+        if (reached) { append(" "); withStyle(androidx.compose.ui.text.SpanStyle(color = status.success, fontWeight = FontWeight.SemiBold)) { append("erreicht") } }
+        else { append(", noch "); withStyle(androidx.compose.ui.text.SpanStyle(color = status.caution, fontWeight = FontWeight.SemiBold)) { append(euro(minCents - total)) }; append(" fehlen") }
     }
     Text(text, style = MaterialTheme.typography.bodyMedium)
 }

@@ -72,7 +72,7 @@ fun PriceChart(series: List<PriceSeries>, hidden: Set<String>, onHidden: (Set<St
     if (withData.flatMap { it.points }.map { it.at }.distinct().size < 2) return
     val palette = listOf(MaterialTheme.colorScheme.primary, LocalStatusColors.current.success, Color(0xFF7E57C2), Color(0xFFD84315),
         Color(0xFF0288D1), Color(0xFF6D4C41), LocalStatusColors.current.caution)
-    val colors = withData.mapIndexed { i, s -> s.id to palette[i % palette.size] }.toMap()
+    val colors = withData.associate { s -> s.id to de.buchradar.app.ui.BuyerColors.of(s.id) }
     val visible = withData.filter { it.id !in hidden }
     val all = withData.flatMap { it.points }
     val now = System.currentTimeMillis()
