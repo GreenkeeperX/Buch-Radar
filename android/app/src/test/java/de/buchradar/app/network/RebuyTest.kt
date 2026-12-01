@@ -43,6 +43,10 @@ class RebuyTest {
         val rebuy = listOf(Elsewhere.BuyBack("rebuy", 400, now - 1_000))
         assertEquals(Elsewhere.Note("Mehr bei ", "rebuy", sure = true), Elsewhere.note(250, now - 1_000, rebuy, false, now))
         assertNull(Elsewhere.note(350, now - 1_000, rebuy, false, now))
+        // 0,15 € vs 0,55 €: 25 % rule met but under 0,50 € gap → no hint; 0,15 € vs 0,70 € → hint.
+        assertNull(Elsewhere.note(15, now - 1_000, listOf(Elsewhere.BuyBack("Resell-Radar", 55, now - 1_000)), false, now))
+        assertEquals("Mehr bei Resell-Radar", Elsewhere.note(15, now - 1_000, listOf(Elsewhere.BuyBack("Resell-Radar", 70, now - 1_000)), false, now)!!.text)
+        assertNull(Elsewhere.note(400, now - 1_000, listOf(Elsewhere.BuyBack("x", 460, now - 1_000)), false, now))  // +0,60 € but only 15 %
         assertNull(Elsewhere.note(250, now - 2 * day, rebuy, false, now))
         assertEquals(Elsewhere.Note("Ankauf bei ", "rebuy", sure = true), Elsewhere.note(null, now - 1_000, rebuy, true, now))
         assertNull(Elsewhere.note(null, now, listOf(Elsewhere.BuyBack("rebuy", 400, now - 2 * day)), false, now))

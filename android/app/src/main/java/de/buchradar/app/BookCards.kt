@@ -172,7 +172,9 @@ internal fun BookCard(
     best: de.buchradar.app.domain.BestPrice.Status? = null,
     onMarkSold: () -> Unit,
     /** "Anderswo mehr" / "Anderswo verkäuflich" when another source is clearly above Momox; details only in the book view. */
-    elsewhere: de.buchradar.app.domain.Elsewhere.Note? = null
+    elsewhere: de.buchradar.app.domain.Elsewhere.Note? = null,
+    /** In "Nach Ankäufer": the section buyer's price shown large, Momox small as reference. */
+    buyerPrice: Pair<String, Int>? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     Card(
@@ -197,7 +199,12 @@ internal fun BookCard(
                 // Wraps whole items to the next line at large font sizes instead of breaking words.
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     val centred = Modifier.align(Alignment.CenterVertically)
-                    Box(centred) { MomoxStatusPill(book) }
+                    if (buyerPrice != null) {
+                        val status = de.buchradar.app.ui.LocalStatusColors.current
+                        Box(centred) { de.buchradar.app.ui.StatusPill(formatEuro(buyerPrice.second.toLong()), status.successContainer, status.onSuccessContainer, strong = true) }
+                        Text(buyerPrice.first, centred, style = MaterialTheme.typography.bodyMedium)
+                        BookListQuery.offeredCents(book)?.let { Text("Momox ${formatEuro(it.toLong())}", centred, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant) }
+                    } else Box(centred) { MomoxStatusPill(book) }
                     // Short, in normal type behind the price; symbol and words, not colour alone.
                     if (!isSold && best != null && BookListQuery.offeredCents(book) != null) Box(centred) { BestPriceMark(best) }
                     if (!isSold && elsewhere != null) ElsewhereNote(elsewhere, centred)
@@ -331,15 +338,15 @@ internal fun EditBookDialog(
     )
 }
 
-/** "★ Bestpreis" (gold) or "unter Bestpreis" (muted red): the colour only repeats what the words say. */
+/** "★ Höchststand" (gold) or "unter Höchststand" of Momox' own history (muted red): the colour only repeats what the words say. */
 @Composable
 internal fun BestPriceMark(best: de.buchradar.app.domain.BestPrice.Status, long: Boolean = false) {
     val dark = androidx.compose.foundation.isSystemInDarkTheme()
     val gold = if (dark) androidx.compose.ui.graphics.Color(0xFFF2C14E) else androidx.compose.ui.graphics.Color(0xFF8A6200)
     val text = when {
-        best.atBest -> "★ Bestpreis"
-        long -> "${formatEuro(best.belowCents.toLong())} unter Bestpreis (${formatEuro(best.bestCents.toLong())} am ${java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.GERMANY).format(java.util.Date(best.bestAt))})"
-        else -> "unter Bestpreis"
+        best.atBest -> if (long) "★ Momox-Höchststand" else "★ Höchststand"
+        long -> "${formatEuro(best.belowCents.toLong())} unter Momox-Höchststand vom ${java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.GERMANY).format(java.util.Date(best.bestAt))} (${formatEuro(best.bestCents.toLong())})"
+        else -> "unter Höchststand"
     }
     Text(text, style = MaterialTheme.typography.labelLarge, color = if (best.atBest) gold else MaterialTheme.colorScheme.error)
 }

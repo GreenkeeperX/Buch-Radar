@@ -11,8 +11,9 @@ object Elsewhere {
     /** Books without ISBN: similar marketplace offers by title and author, edition not certain. */
     const val MAYBE_SELLABLE = "Anderswo evtl. verkäuflich"
     const val FRESH_MILLIS = 24 * 3_600_000L
-    /** Another buyer must pay at least this much more than Momox. */
-    const val MIN_BUYBACK_GAP_CENTS = 100
+    /** Another buyer must pay at least this much more than Momox, and at least [MIN_BUYBACK_SHARE] more. */
+    const val MIN_BUYBACK_GAP_CENTS = 50
+    const val MIN_BUYBACK_SHARE = 1.25
 
     /** A cash buy-back offer of another buyer, e.g. rebuy. */
     data class BuyBack(val buyer: String, val cents: Int, val at: Long)
@@ -26,7 +27,7 @@ object Elsewhere {
         val best = buyBacks.filter { now - it.at <= freshMillis && it.cents > 0 }.maxByOrNull { it.cents }
         if (momoxOfferCents == null && best != null) return Note("Ankauf bei ", best.buyer, sure = true)
         val momoxFresh = momoxCheckedAt != null && now - momoxCheckedAt <= freshMillis
-        if (momoxOfferCents != null && momoxFresh && best != null && best.cents >= momoxOfferCents + MIN_BUYBACK_GAP_CENTS)
+        if (momoxOfferCents != null && momoxFresh && best != null && best.cents >= momoxOfferCents + MIN_BUYBACK_GAP_CENTS && best.cents >= momoxOfferCents * MIN_BUYBACK_SHARE)
             return Note("Mehr bei ", best.buyer, sure = true)
         if (!marketplaceAbove) return null
         return Note(if (momoxOfferCents == null) SELLABLE else MAYBE_MORE, null, sure = false)

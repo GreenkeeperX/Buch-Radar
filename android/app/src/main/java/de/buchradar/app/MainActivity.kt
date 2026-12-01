@@ -905,7 +905,7 @@ class MainActivity : ComponentActivity() {
                                     return candidates.maxByOrNull { it.cents }
                                 }
                                 @Composable
-                                fun card(book: BookEntity) {
+                                fun card(book: BookEntity, buyerPrice: Pair<String, Int>? = null) {
                                     BookCard(
                                         book = book,
                                         selectionMode = selectionMode,
@@ -922,6 +922,7 @@ class MainActivity : ComponentActivity() {
                                         onDelete = { search.leave(); deletingBook = book },
                                         onMomoxCheck = { runMomoxCheck(listOf(book)) },
                                         onMarkSold = { markSold(listOf(book.id)) },
+                                        buyerPrice = buyerPrice,
                                         best = offersByIsbn[book.isbn]?.let { de.buchradar.app.domain.BestPrice.of(it, de.buchradar.app.domain.BookListQuery.offeredCents(book)) },
                                         elsewhere = if (book.isbn.isBlank()) {
                                             // Without ISBN only marketplace matches by title and author: never certain.
@@ -955,7 +956,9 @@ class MainActivity : ComponentActivity() {
                                     groups.forEach { group ->
                                         item(key = "group:${group.key}") { BuyerGroupHeader(group.label, group.items.size, group.sumCents,
                                             if (group.key.startsWith("__") || group.key == "momox") null else BooklookerRefresh.minCents(context, group.key)) }
-                                        items(group.items, key = { "book:${it.id}" }) { book -> card(book) }
+                                        items(group.items, key = { "book:${it.id}" }) { book ->
+                                            card(book, bestBuyerOf(book)?.takeIf { it.source != "momox" }?.let { it.label to it.cents })
+                                        }
                                     }
                                 } else items(visibleBooks, key = { "book:${it.id}" }) { book -> card(book) }
                             }
