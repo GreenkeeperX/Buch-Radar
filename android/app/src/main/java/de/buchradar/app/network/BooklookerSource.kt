@@ -61,7 +61,7 @@ object BooklookerSource {
         val url = "${BASE}authenticate".toHttpUrl().newBuilder().addQueryParameter("apiKey", key).build()
         val (code, body) = call(Request.Builder().url(url).post(ByteArray(0).toRequestBody()).build())
         val answer = Booklooker.parseToken(body)
-        if (code !in 200..299 || answer.value == null) throw stop(context, code, answer.failure)
+        if (code !in 200..299 || answer.value == null) throw stop(context, code, answer.failure, "Anmeldung" + (answer.code?.let { ": ${it.take(30)}" } ?: ""))
         token = answer.value; tokenKey = key
         return answer.value
     }

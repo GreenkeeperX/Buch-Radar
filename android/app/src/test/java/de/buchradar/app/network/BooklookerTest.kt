@@ -34,6 +34,10 @@ class BooklookerTest {
         val hits = Booklooker.parseSearch(body).value!!
         assertEquals(listOf(450, 300), hits.map { it.priceCents })
         assertEquals(emptyList<Booklooker.Hit>(), Booklooker.parseSearch("""{"status":"OK","returnValue":""}""").value)
+        // A text instead of a list is "no hits" with its shape noted, never a stop of the source.
+        val text = Booklooker.parseSearch("""{"status":"OK","returnValue":"NO_RESULTS"}""")
+        assertNull(text.failure); assertEquals(emptyList<Booklooker.Hit>(), text.value); assertEquals("Text:NO_RESULTS", text.code)
+        assertEquals(listOf(450), Booklooker.parseSearch("{\"status\":\"OK\",\"returnValue\":\"[{\\\"title\\\":\\\"A\\\",\\\"price\\\":4.5}]\"}").value!!.map { it.priceCents })
     }
 
     @Test fun similarNeedsTitleWordsAndAuthorSurname() {

@@ -79,7 +79,11 @@ object Booklooker {
             is List<*> -> value
             is Map<*, *> -> value.values.firstOrNull { it is List<*> } as? List<*> ?: value.values.toList()
             "", null -> emptyList<Any>()
-            else -> return Answer(null, Failure.UNREADABLE)
+            // A text instead of a list (e.g. a note that nothing was found, or JSON in a string): no hits for this
+            // book, never a reason to stop the whole source; the shape is kept for Diagnose.
+            is String -> (runCatching { mapAdapter.fromJson("{\"v\":$value}")?.get("v") as? List<*> }.getOrNull())
+                ?: return Answer(emptyList(), null, "Text:" + value.take(30).replace(Regex("[^A-Za-z_ ]"), ""))
+            else -> return Answer(emptyList(), null, value.javaClass.simpleName)
         }
         val hits = rows.mapNotNull { row ->
             val fields = (row as? Map<*, *>)?.entries?.associate { (k, v) -> k.toString().lowercase(Locale.ROOT) to v } ?: return@mapNotNull null

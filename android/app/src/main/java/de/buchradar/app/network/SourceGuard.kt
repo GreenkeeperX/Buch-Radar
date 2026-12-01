@@ -30,6 +30,18 @@ object SourceGuard {
         prefs(context).edit().putString("${id}_backoff", SourceBackoff.encode(s.copy(pausedUntil = 0))).apply()
     }
 
+    /** A changed answer format usually needs a new app version: after an update such pauses end at once. */
+    fun liftFormatPausesAfterUpdate(context: Context, sources: List<String>) {
+        val installed = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime }.getOrDefault(0L)
+        val p = prefs(context)
+        if (p.getLong("format_pause_build", 0L) == installed) return
+        sources.forEach { id ->
+            val s = state(context, id)
+            if (s.kind == SourceBackoff.Kind.FORMAT && s.pausedUntil > 0) p.edit().putString("${id}_backoff", SourceBackoff.encode(s.copy(pausedUntil = 0))).apply()
+        }
+        p.edit().putLong("format_pause_build", installed).apply()
+    }
+
     fun kindOfHttp(code: Int): SourceBackoff.Kind = when (code) {
         429 -> SourceBackoff.Kind.RATE_LIMIT
         401, 403 -> SourceBackoff.Kind.ACCESS

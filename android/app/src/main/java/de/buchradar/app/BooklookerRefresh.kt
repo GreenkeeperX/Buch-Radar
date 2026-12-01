@@ -17,6 +17,7 @@ import de.buchradar.app.network.BooklookerSource
 import de.buchradar.app.network.BuyerSource
 import de.buchradar.app.network.Buyers
 import de.buchradar.app.network.SourceStop
+import de.buchradar.app.network.SourceGuard
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
 
@@ -47,6 +48,7 @@ object BooklookerRefresh {
     /** Returns true when books are left for a later run. */
     suspend fun run(context: Context): Boolean {
         AccessKeys.init(context)
+        SourceGuard.liftFormatPausesAfterUpdate(context, SourceHealth.SOURCES.map { it.first })
         // Early builds read Studibuch's "-1.00" (not bought) as 1 €; those rows are dropped once and fetched again.
         val diagnostics = context.applicationContext.getSharedPreferences("buchradar_diagnostics", Context.MODE_PRIVATE)
         if (!diagnostics.getBoolean("studibuch_sign_fix", false)) {
@@ -120,6 +122,7 @@ object BooklookerRefresh {
             if (System.currentTimeMillis() > deadline) return true
             val answer = try { BooklookerSource.search(context, book.title!!, book.author!!, maxWaitMillis = 60_000L) }
                 catch (stop: SourceStop) { AppLog.add(context, "${stop.message}; Pause"); return false } ?: return true
+            answer.code?.let { AppLog.add(context, "booklooker-Suche: unerwartete Antwortform ($it), als keine Treffer gewertet") }
             val hits = answer.value ?: continue
             val matches = Booklooker.similar(book.title, book.author, hits)
             dao.insertHistory(CheckHistory(isbn = Booklooker.bookKey(book.id), checkedAt = System.currentTimeMillis(),
