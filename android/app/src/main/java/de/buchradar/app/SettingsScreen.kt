@@ -291,7 +291,7 @@ private fun SourceRow(id: String, name: String, state: SourceHealth.State) {
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             paused?.let { until ->
                 Text("pausiert bis ${format.format(java.util.Date(until))}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(onClick = { de.buchradar.app.network.SourceGuard.resume(context, id); paused = null; BooklookerRefresh.schedule(context) },
+                TextButton(onClick = { de.buchradar.app.network.SourceGuard.resume(context, id); paused = null; BooklookerRefresh.schedule(context, now = true) },
                     modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Jetzt erneut versuchen") }
             }
         }

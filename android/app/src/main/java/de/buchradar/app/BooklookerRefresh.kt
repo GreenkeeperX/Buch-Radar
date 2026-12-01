@@ -35,14 +35,17 @@ object BooklookerRefresh {
     fun minCents(context: Context, buyerId: String): Int? =
         context.applicationContext.getSharedPreferences("buchradar_diagnostics", Context.MODE_PRIVATE).getInt("buyer_min_$buyerId", 0).takeIf { it > 0 }
 
-    fun schedule(context: Context) {
+    /** [now] replaces a waiting run (after "Jetzt erneut versuchen" or an app update lifted a pause). */
+    fun schedule(context: Context, now: Boolean = false) {
         AccessKeys.init(context)
+        val lifted = SourceGuard.liftFormatPausesAfterUpdate(context, SourceHealth.SOURCES.map { it.first })
         if (!BooklookerSource.enabled() && !anyBuyer(context)) return
         val request = OneTimeWorkRequestBuilder<BooklookerWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
             .build()
-        WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.KEEP, request)
+        WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(WORK_NAME,
+            if (now || lifted) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, request)
     }
 
     /** Returns true when books are left for a later run. */
