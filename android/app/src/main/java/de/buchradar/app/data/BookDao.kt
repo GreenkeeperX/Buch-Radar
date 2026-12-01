@@ -219,7 +219,10 @@ interface BookDao {
     suspend fun latest(source: String): List<CheckHistory>
     /** Books per source with a result since [since] (progress of the current cycle across all sources). */
     @Query("SELECT source, COUNT(DISTINCT isbn) AS books FROM check_history WHERE COALESCE(confirmedAt, checkedAt) >= :since AND status != 'ERROR' GROUP BY source")
-    fun observeSourceProgress(since: Long): Flow<List<SourceCount>>
+    suspend fun sourceProgress(since: Long): List<SourceCount>
+    /** Books per source with any answer ever (never-asked books are what is still missing after a big import). */
+    @Query("SELECT source, COUNT(DISTINCT isbn) AS books FROM check_history WHERE status != 'ERROR' AND isbn IN (SELECT isbn FROM books WHERE soldAt IS NULL AND isbn != '') GROUP BY source")
+    fun observeEverAsked(): Flow<List<SourceCount>>
     @Query("SELECT * FROM offer_marks")
     fun observeOfferMarks(): Flow<List<OfferMark>>
     @Query("SELECT * FROM offer_marks")

@@ -159,8 +159,14 @@ fun BookDetailsScreen(
                             source = row.source, check = statuses[row.source] ?: de.buchradar.app.domain.OfferCheck.Status.OK,
                             totalCents = buyerRows.filter { it.source == row.source && it.status == "BUYS" }.sumOf { it.priceCents ?: 0 })
                     }
+                    // Switched-on buyers without any answer yet stay visible (grey) instead of missing silently.
+                    val asked = bookBuyerRows.map { it.source.removePrefix("wzm-") }.toSet()
+                    val notYet = if (book.isbn.isBlank()) emptyList() else listOf(de.buchradar.app.network.RebuyBuyer, de.buchradar.app.network.StudibuchBuyer,
+                        de.buchradar.app.network.BuchlandoBuyer, de.buchradar.app.network.BuchmaxeBuyer)
+                        .filter { BooklookerRefresh.enabled(context, it) && it.id !in asked }
+                        .map { BuyerOffer(it.label, null, null, null, source = it.id) }
                     val interval = BooklookerRefresh.intervalMillis(context)
-                    val offers = (listOf(momoxOffer.copy(check = statuses["momox"] ?: de.buchradar.app.domain.OfferCheck.Status.OK)) + others)
+                    val offers = (listOf(momoxOffer.copy(check = statuses["momox"] ?: de.buchradar.app.domain.OfferCheck.Status.OK)) + others + notYet)
                         .map { it.copy(stale = it.at != null && de.buchradar.app.domain.Staleness.stale(it.at, System.currentTimeMillis(), interval)) }.sortedWith(
                         compareByDescending<BuyerOffer> { it.cents ?: -1 }.thenBy { it.unknown }.thenBy { it.at == null })
                     val bestCents = offers.filter { it.check == de.buchradar.app.domain.OfferCheck.Status.OK && !it.stale }.mapNotNull { it.cents }.filter { it > 0 }.maxOrNull()

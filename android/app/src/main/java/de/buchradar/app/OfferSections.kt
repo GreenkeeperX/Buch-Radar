@@ -80,7 +80,7 @@ fun BuyerOfferRow(offer: BuyerOffer, bestCents: Int?, onMark: ((String?) -> Unit
     val level = if (offer.unknown || offer.at == null || ignored || unusual || offer.stale) null else OfferRating.rate(offer.cents, bestCents)
     val color = when { ignored || offer.stale -> MaterialTheme.colorScheme.outline; unusual -> LocalStatusColors.current.uncertain; else -> levelColor(level) }
     val amount = when {
-        offer.at == null -> "nicht geprüft"
+        offer.at == null -> "noch nicht abgefragt"
         offer.unknown -> "kennt die ISBN nicht"
         offer.cents == null || offer.cents <= 0 -> "kauft nicht"
         else -> euro(offer.cents)

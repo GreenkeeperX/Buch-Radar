@@ -405,34 +405,22 @@ internal fun BuyerGroupHeader(label: String, count: Int, sumCents: Int, minCents
 }
 
 /**
- * How far each source is in the current cycle (books with a result within the check interval), collapsed to one line.
- * Sources run in parallel, so the overall share is the mean over the switched-on sources.
+ * Only after a big addition: a calm line while some switched-on source has never answered for many books
+ * (at least 10 books or 10 %). Stale or paused sources do not trigger it; it disappears once every book was asked.
  */
 @Composable
-internal fun SourceProgress(total: Int) {
+internal fun NotYetAsked(total: Int, onOpen: () -> Unit) {
     if (total == 0) return
     val context = androidx.compose.ui.platform.LocalContext.current
-    val since = remember { System.currentTimeMillis() - BooklookerRefresh.intervalMillis(context) }
-    val rows by de.buchradar.app.data.BuchRadarDatabase.get(context).bookDao().observeSourceProgress(since)
-        .collectAsState(initial = emptyList<de.buchradar.app.data.SourceCount>())
-    val counts = rows.groupBy { if (it.source.startsWith("wzm-")) "werzahltmehr" else it.source }.mapValues { (_, r) -> minOf(total, r.maxOf { it.books }) }
-    val names = SourceHealth.SOURCES.toMap()
-    val active = SourceHealth.SOURCES.map { it.first }.filter { id -> id == "momox" || id in counts }
-    if (active.isEmpty()) return
-    val share = active.sumOf { (counts[it] ?: 0) * 100 / total } / active.size
-    var open by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = if (open) "Quellenstand schließen" else "Quellenstand öffnen") { open = !open }
-            .semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
-            Text("Quellen aktuell: $share %", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-            Text(if (open) "▴" else "▾", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (open) active.forEach { id ->
-            val n = counts[id] ?: 0
-            Text("${names[id] ?: id}: " + if (n >= total) "fertig" else "$n von $total", style = MaterialTheme.typography.bodyMedium,
-                color = if (n >= total) LocalStatusColors.current.success else MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (open && share < 100) Text("Quellen laufen gleichzeitig, jede in ihrem eigenen Tempo; der Rest folgt in den nächsten Läufen.",
+    val rows by de.buchradar.app.data.BuchRadarDatabase.get(context).bookDao().observeEverAsked()
+        .collectAsState(initial = null as List<de.buchradar.app.data.SourceCount>?)
+    val ever = rows?.groupBy { if (it.source.startsWith("wzm-")) "werzahltmehr" else it.source }?.mapValues { (_, r) -> r.maxOf { it.books } } ?: return
+    val switchedOn = de.buchradar.app.network.Buyers.all.filter { BooklookerRefresh.enabled(context, it) }.map { it.id } + "momox"
+    val missing = switchedOn.maxOfOrNull { id -> maxOf(0, total - (ever[id] ?: 0)) } ?: 0
+    if (missing < 10 && missing * 10 < total) return
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Quellen in den Einstellungen ansehen", onClick = onOpen),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text("Weitere Quellen: " + (if (missing == 1) "1 Buch" else "$missing Bücher") + " noch nicht abgefragt",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
