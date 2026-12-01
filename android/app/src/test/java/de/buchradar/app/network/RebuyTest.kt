@@ -41,12 +41,12 @@ class RebuyTest {
         val day = 24 * 3_600_000L
         val now = 10 * day
         val rebuy = listOf(Elsewhere.BuyBack("rebuy", 400, now - 1_000))
-        assertEquals("Anderswo mehr", Elsewhere.note(250, now - 1_000, rebuy, false, now))
+        assertEquals(Elsewhere.Note("Mehr bei ", "rebuy", sure = true), Elsewhere.note(250, now - 1_000, rebuy, false, now))
         assertNull(Elsewhere.note(350, now - 1_000, rebuy, false, now))
         assertNull(Elsewhere.note(250, now - 2 * day, rebuy, false, now))
-        assertEquals("Ankauf bei rebuy", Elsewhere.note(null, now - 1_000, rebuy, true, now))
+        assertEquals(Elsewhere.Note("Ankauf bei ", "rebuy", sure = true), Elsewhere.note(null, now - 1_000, rebuy, true, now))
         assertNull(Elsewhere.note(null, now, listOf(Elsewhere.BuyBack("rebuy", 400, now - 2 * day)), false, now))
-        assertEquals("Anderswo verkäuflich", Elsewhere.note(null, now, emptyList(), true, now))
-        assertEquals("Anderswo mehr", Elsewhere.note(500, now, emptyList(), true, now))
+        assertEquals(Elsewhere.Note("Anderswo verkäuflich", null, sure = false), Elsewhere.note(null, now, emptyList(), true, now))
+        assertEquals("Anderswo evtl. mehr", Elsewhere.note(500, now, emptyList(), true, now)!!.text)
     }
 }

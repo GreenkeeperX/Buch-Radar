@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package de.buchradar.app
 
 import de.buchradar.app.ui.ActionButtonHeight
@@ -23,6 +24,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -51,6 +54,8 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
     var importing by remember { mutableStateOf<List<BookEntity>?>(null) }
     var importBusy by remember { mutableStateOf(false) }
     var clearLog by remember { mutableStateOf(false) }
+    var logErrorsOnly by remember { mutableStateOf(false) }
+    var logAll by remember { mutableStateOf(false) }
     val accessState = remember { AccessPageState() }
     val testAccess = rememberAccessDialogs(accessState)
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
@@ -78,7 +83,7 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
     }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         BackHandler { if (page == "settings") onClose() else page = if (page == "access") "log" else "settings" }
-        Scaffold(modifier = Modifier.fillMaxSize().safeDrawingPadding(), topBar = { TopAppBar(title = { Text(when(page) { "log" -> "Diagnose"; "privacy" -> "Datenschutz"; "access" -> "Zugänge"; else -> "Einstellungen" }) }, navigationIcon = {
+        Scaffold(modifier = Modifier.fillMaxSize().safeDrawingPadding(), topBar = { TopAppBar(title = { Text(when(page) { "log" -> "Diagnose"; "privacy" -> "Datenschutz"; "access" -> "Zugänge"; "buyers" -> "Weitere Ankäufer"; else -> "Einstellungen" }) }, navigationIcon = {
             IconButton(onClick = { if (page == "settings") onClose() else page = if (page == "access") "log" else "settings" }) {
                 Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
             }
@@ -105,14 +110,10 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                             item { ChoiceMenu(if(days == 1) "Täglich" else "Wöchentlich", listOf("1" to "Täglich", "7" to "Wöchentlich")) { days = it.toInt(); prefs.edit().putInt("auto_check_days", days).apply(); MomoxWorkScheduler.configure(context, true, days) } }
                             item { Text("Android startet die Prüfung bei verfügbarer Verbindung. Der genaue Zeitpunkt kann variieren.", style = MaterialTheme.typography.bodyMedium) }
                         }
-                        item { de.buchradar.app.ui.SectionTitle("Weitere Ankäufer vergleichen") }
-                        de.buchradar.app.network.Buyers.all.forEach { buyer ->
-                            item(key = "buyer_${buyer.id}") {
-                                var on by remember { mutableStateOf(prefs.getBoolean(buyer.prefKey, false)) }
-                                SwitchRow(buyer.label, on) { on = it; prefs.edit().putBoolean(buyer.prefKey, it).apply(); if (it) BooklookerRefresh.schedule(context) }
-                            }
+                        item {
+                            val on = de.buchradar.app.network.Buyers.all.count { prefs.getBoolean(it.prefKey, false) }
+                            NavRow("Weitere Ankäufer vergleichen", "$on von ${de.buchradar.app.network.Buyers.all.size} eingeschaltet") { page = "buyers" }
                         }
-                        item { Text("Höchstens einmal täglich, nur ISBNs deiner unverkauften Bücher. Diese Ankäufer bieten keine offizielle Schnittstelle; bei einer Sperre pausiert die App die Quelle.", style = MaterialTheme.typography.bodyMedium) }
                         item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Benachrichtigungen") }
                         item { SwitchRow("Melden, wenn neue Bücher ankaufbar sind oder die Schwelle erreicht ist", notifications) { enabled ->
                             if (enabled && Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -132,24 +133,36 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                         item { NavRow("Datenschutz und Datenquellen") { page = "privacy" } }
                         item { Text("Bücher-Radar ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", Modifier.padding(top = 8.dp, bottom = 24.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
-                    "log" -> {
-                        item { Text("Begrenztes lokales Protokoll ohne Kameraaufnahmen. Vor dem Weitergeben prüfen.") }
-                        item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(modifier = Modifier.heightIn(min = ActionButtonHeight), onClick = { log = AppLog.read(context) }) { Text("Aktualisieren") }
-                            TextButton(onClick = { clearLog = true }) { Text("Leeren") }
-                        } }
-                        item { OutlinedButton(modifier = Modifier.heightIn(min = ActionButtonHeight), onClick = { exportLog.launch("buecher-radar-diagnose.txt") }) { Text("Protokoll speichern") } }
-                        item { NavRow("Zugänge") { page = "access" } }
-                        item {
-                            HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Quellen")
-                            val format = remember { java.text.SimpleDateFormat("dd.MM. HH:mm", java.util.Locale.GERMANY) }
-                            SourceHealth.SOURCES.forEach { (id, name) ->
-                                Text("$name: " + SourceHealth.describe(SourceHealth.read(context, id)) { format.format(java.util.Date(it)) },
-                                    Modifier.padding(vertical = 4.dp))
+                    "buyers" -> {
+                        item { Text("Diese Ankäufer fragt die App höchstens einmal täglich mit den ISBNs deiner unverkauften Bücher ab. Sie bieten keine offizielle Schnittstelle; bei einer Sperre pausiert die App die Quelle von selbst.", style = MaterialTheme.typography.bodyMedium) }
+                        de.buchradar.app.network.Buyers.all.forEach { buyer ->
+                            item(key = "buyer_${buyer.id}") {
+                                var on by remember { mutableStateOf(prefs.getBoolean(buyer.prefKey, false)) }
+                                SwitchRow(buyer.label, on) { on = it; prefs.edit().putBoolean(buyer.prefKey, it).apply(); if (it) BooklookerRefresh.schedule(context) }
                             }
-                            HorizontalDivider()
                         }
-                        items(log.withIndex().toList(), key = { it.index }) { Text(it.value, style = MaterialTheme.typography.bodyMedium) }
+                    }
+                    "log" -> {
+                        item { de.buchradar.app.ui.SectionTitle("Quellen") }
+                        items(SourceHealth.SOURCES, key = { "src_" + it.first }) { (id, name) -> SourceRow(name, SourceHealth.read(context, id)) }
+                        item { HorizontalDivider(); NavRow("Zugänge", "${de.buchradar.app.access.Access.entries.count { de.buchradar.app.access.AccessKeys.origin(it) != de.buchradar.app.access.AccessOrigin.NONE }} von ${de.buchradar.app.access.Access.entries.size} eingerichtet") { page = "access" } }
+                        item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Protokoll"); Text("Lokal, ohne Kameraaufnahmen und ohne Zugangswerte. Vor dem Weitergeben prüfen.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(selected = !logErrorsOnly, onClick = { logErrorsOnly = false }, label = { Text("Alle") }, modifier = Modifier.heightIn(min = 40.dp))
+                            FilterChip(selected = logErrorsOnly, onClick = { logErrorsOnly = true }, label = { Text("Nur Probleme") }, modifier = Modifier.heightIn(min = 40.dp))
+                        } }
+                        val filtered = if (logErrorsOnly) log.filter(SourceHealth::isProblem) else log
+                        val visible = if (logAll) filtered else filtered.take(LOG_PREVIEW)
+                        if (filtered.isEmpty()) item { Text(if (logErrorsOnly) "Keine Probleme protokolliert." else "Das Protokoll ist leer.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        items(visible.withIndex().toList(), key = { "log_" + it.index }) { (_, line) -> LogRow(line) }
+                        if (filtered.size > LOG_PREVIEW) item {
+                            TextButton(onClick = { logAll = !logAll }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (logAll) "Weniger anzeigen" else "Alle ${filtered.size} Einträge anzeigen") }
+                        }
+                        item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(modifier = Modifier.heightIn(min = ActionButtonHeight), onClick = { log = AppLog.read(context) }) { Text("Aktualisieren") }
+                            OutlinedButton(modifier = Modifier.heightIn(min = ActionButtonHeight), onClick = { exportLog.launch("buecher-radar-diagnose.txt") }) { Text("Speichern") }
+                            TextButton(modifier = Modifier.heightIn(min = ActionButtonHeight), onClick = { clearLog = true }) { Text("Leeren") }
+                        } }
                     }
                     "access" -> accessPage(accessState, testAccess)
                     "privacy" -> {
@@ -211,10 +224,49 @@ private fun ChoiceMenu(label: String, choices: List<Pair<String, String>>, onCha
 }
 
 @Composable
-private fun NavRow(label: String, onClick: () -> Unit) {
+private fun NavRow(label: String, detail: String? = null, onClick: () -> Unit) {
     // Aligned with section titles and body text (no extra ListItem inset).
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+            detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
         Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
     }
 }
+
+/** Compact source status: coloured dot (green ok, red failure, grey unused), name, short text. */
+@Composable
+private fun SourceRow(name: String, state: SourceHealth.State) {
+    val status = de.buchradar.app.ui.LocalStatusColors.current
+    val format = remember { java.text.SimpleDateFormat("dd.MM. HH:mm", java.util.Locale.GERMANY) }
+    val (color, text) = when {
+        state.attemptAt == null -> MaterialTheme.colorScheme.outline to "nicht genutzt"
+        state.failure == null -> status.success to "in Ordnung · ${format.format(java.util.Date(state.attemptAt))}"
+        else -> MaterialTheme.colorScheme.error to "${state.failure} · ${format.format(java.util.Date(state.attemptAt))}"
+    }
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(12.dp).clip(androidx.compose.foundation.shape.CircleShape).background(color))
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.bodyLarge)
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (state.failure != null && state.successAt != null) Text("zuletzt erfolgreich ${format.format(java.util.Date(state.successAt))}",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** One log line: time small above the message, problems in the error colour. */
+@Composable
+private fun LogRow(line: String) {
+    val time = line.take(19).takeIf { it.length == 19 && it[2] == '.' }
+    val message = if (time != null) line.drop(19).trim() else line
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        time?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        Text(message, style = MaterialTheme.typography.bodyMedium, color = if (SourceHealth.isProblem(line)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+private const val LOG_PREVIEW = 20
+

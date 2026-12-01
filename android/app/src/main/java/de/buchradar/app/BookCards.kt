@@ -171,7 +171,7 @@ internal fun BookCard(
     best: de.buchradar.app.domain.BestPrice.Status? = null,
     onMarkSold: () -> Unit,
     /** "Anderswo mehr" / "Anderswo verkäuflich" when another source is clearly above Momox; details only in the book view. */
-    elsewhere: String? = null
+    elsewhere: de.buchradar.app.domain.Elsewhere.Note? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     Card(
@@ -200,7 +200,7 @@ internal fun BookCard(
                     Box(centred) { MomoxStatusPill(book) }
                     // Short, in normal type behind the price; symbol and words, not colour alone.
                     if (!isSold && best != null && BookListQuery.offeredCents(book) != null) Box(centred) { BestPriceMark(best) }
-                    if (!isSold && elsewhere != null) Text(elsewhere, centred, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
+                    if (!isSold && elsewhere != null) ElsewhereNote(elsewhere, centred)
                     if (checkQueued) Text("wird geprüft …", centred, style = MaterialTheme.typography.labelLarge, color = scheme.primary)
                     // Direct check only where it is useful: never checked or the last attempt failed.
                     else if (!isSold && !selectionMode && book.isbn.isNotBlank() && (book.lastCheckedAt == null || book.lastAttemptStatus == "ERROR"))
@@ -342,4 +342,24 @@ internal fun BestPriceMark(best: de.buchradar.app.domain.BestPrice.Status, long:
         else -> "unter Bestpreis"
     }
     Text(text, style = MaterialTheme.typography.labelLarge, color = if (best.atBest) gold else MaterialTheme.colorScheme.error)
+}
+
+
+/**
+ * "Ankauf bei **rebuy**" (confirmed price, green buyer name) or "Anderswo evtl. mehr" (marketplace asking prices, amber).
+ * TalkBack hears whether the price is confirmed.
+ */
+@Composable
+internal fun ElsewhereNote(note: de.buchradar.app.domain.Elsewhere.Note, modifier: Modifier = Modifier) {
+    val status = de.buchradar.app.ui.LocalStatusColors.current
+    val accent = if (note.sure) status.success else status.caution
+    val text = androidx.compose.ui.text.buildAnnotatedString {
+        if (note.buyer == null) withStyle(androidx.compose.ui.text.SpanStyle(color = accent, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)) { append(note.prefix) }
+        else {
+            append(note.prefix)
+            withStyle(androidx.compose.ui.text.SpanStyle(color = accent, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)) { append(note.buyer) }
+        }
+    }
+    Text(text, modifier.semantics { contentDescription = note.text + if (note.sure) ", bestätigter Ankaufspreis" else ", nur Angebotspreise" },
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
 }
