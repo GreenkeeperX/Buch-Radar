@@ -60,10 +60,15 @@ fun BookDetailsScreen(
     val ebay = remember { de.buchradar.app.network.EbayPriceSource.forApp(context) }
     val offer = de.buchradar.app.domain.BookListQuery.offeredCents(book)
     var ebayHint by remember(book.isbn) { mutableStateOf<String?>(null) }
-    LaunchedEffect(book.isbn, offer, book.lastCheckedAt) {
+    val ebayRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_EBAY).collectAsState(initial = emptyList())
+    val ebayRow = ebayRows.firstOrNull { book.isbn.isNotBlank() && it.isbn == book.isbn }
+    LaunchedEffect(book.isbn, offer, book.lastCheckedAt, ebayRow?.id) {
+        // The regular check stores eBay like the other marketplaces; only books it has not reached yet ask live.
+        val stored = ebayRow?.let { row -> row.priceCents?.let { de.buchradar.app.network.EbayPriceHint.Summary(row.offers ?: 0, it, it, it) } }
         ebayHint = if (ebay.enabled && book.soldAt == null && book.lastCheckedAt != null &&
             de.buchradar.app.network.EbayPriceHint.worthAsking(book.isbn.isNotBlank(), offer))
-            de.buchradar.app.network.EbayPriceHint.hint(de.buchradar.app.domain.catchingOperation { ebay.summary(book.isbn) }.getOrNull(), offer) else null
+            de.buchradar.app.network.EbayPriceHint.hint(if (ebayRow != null) stored
+                else de.buchradar.app.domain.catchingOperation { ebay.summary(book.isbn) }.getOrNull(), offer) else null
     }
     val booklookerRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER).collectAsState(initial = emptyList())
     val booklookerRow = booklookerRows.firstOrNull { book.isbn.isNotBlank() && it.isbn == book.isbn && it.status != "INVALID" }

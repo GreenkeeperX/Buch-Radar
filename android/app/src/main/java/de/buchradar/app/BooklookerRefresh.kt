@@ -83,6 +83,7 @@ object BooklookerRefresh {
         if (enabled(context, BuonoSource)) left = runBuono(context) || left
         if (enabled(context, BookbotSource)) left = runBookbot(context) || left
         if (enabled(context, WerzahltmehrBuyer)) left = runWerzahltmehr(context) || left
+        left = runEbay(context) || left
         return runBooklooker(context) || left
     }
 
@@ -195,6 +196,32 @@ object BooklookerRefresh {
         if (done > 0) AppLog.add(context, "BUONO: $done Bücher abgefragt")
         return due.size > done
     }
+
+    /**
+     * eBay: used asking prices per ISBN through the official Browse API, once both keys are entered. Stored like the
+     * other marketplaces (lower quartile as price, number of comparable offers); never part of the sales plan.
+     * 25 books per run stays far below the API's daily limit.
+     */
+    private suspend fun runEbay(context: Context): Boolean {
+        val ebay = de.buchradar.app.network.EbayPriceSource.forApp(context)
+        if (!ebay.enabled) return false
+        val dao = BuchRadarDatabase.get(context).bookDao()
+        val latest = dao.latest(CheckHistory.SOURCE_EBAY).associate { it.isbn to it.seenAt }
+        val due = Booklooker.due(dao.getAll().map { it.isbn to it.soldAt }, latest, System.currentTimeMillis(), intervalMillis(context))
+            .filter { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it) == it }
+        var done = 0
+        for (isbn in due.take(EBAY_BATCH)) {
+            val summary = try { ebay.summary(isbn, fresh = true) } catch (error: kotlinx.coroutines.CancellationException) { throw error }
+                catch (error: Exception) { AppLog.add(context, "eBay: Abfrage fehlgeschlagen (${error.javaClass.simpleName}); später erneut"); return true }
+            dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = System.currentTimeMillis(), status = if (summary == null) "NO_OFFERS" else "OFFERS",
+                priceCents = summary?.lowCents, offers = summary?.count ?: 0, source = CheckHistory.SOURCE_EBAY))
+            done++
+        }
+        if (done > 0) AppLog.add(context, "eBay: $done Bücher abgefragt")
+        return due.size > done
+    }
+
+    private const val EBAY_BATCH = 25
 
     /** Bookbot: commission estimate per ISBN, stored as "want|min|max" (never a buy-back price). */
     private suspend fun runBookbot(context: Context): Boolean {

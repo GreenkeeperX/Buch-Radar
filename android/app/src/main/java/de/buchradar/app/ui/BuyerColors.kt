@@ -21,6 +21,7 @@ object BuyerColors {
         "booklooker" to Pair(0xFF6B4F2A, 0xFFC9A77A),
         "kleinanzeigen" to Pair(0xFF4D7C0F, 0xFFA3D46A),
         "buono" to Pair(0xFF5B3A8E, 0xFFB79CE8),
+        "ebay" to Pair(0xFF00727F, 0xFF5CCFDC),
         "wzm-zoxs" to Pair(0xFF1E6FA8, 0xFF8CC8F0),
         "wzm-medifanten" to Pair(0xFF8E2C3C, 0xFFE58A9A),
         "wzm-resell-radar" to Pair(0xFF3D5A80, 0xFF98B4DA),

@@ -64,9 +64,9 @@ class EbayPriceSource(
     }
 
     /** Summary of used-book asking prices in euro, or null when off, unknown or unavailable. Cancellation propagates. */
-    suspend fun summary(isbn13: String): EbayPriceHint.Summary? {
+    suspend fun summary(isbn13: String, fresh: Boolean = false): EbayPriceHint.Summary? {
         if (!enabled) return null
-        cache.get(isbn13)?.let { (at, summary) -> if (now() - at < CACHE_MILLIS) return summary }
+        if (!fresh) cache.get(isbn13)?.let { (at, summary) -> if (now() - at < CACHE_MILLIS) return summary }
         val prices = try {
             withContext(Dispatchers.IO) {
                 withTimeoutOrNull(10_000) {

@@ -39,7 +39,7 @@ data class CheckHistory(
     fun sameResultAs(other: CheckHistory) = status == other.status && priceCents == other.priceCents && offers == other.offers &&
         buyer == other.buyer && error == other.error && detail == other.detail
 
-    companion object { const val SOURCE_MOMOX = "momox"; const val SOURCE_BOOKLOOKER = "booklooker"; const val SOURCE_REBUY = "rebuy"; const val SOURCE_KLEINANZEIGEN = "kleinanzeigen" }
+    companion object { const val SOURCE_MOMOX = "momox"; const val SOURCE_BOOKLOOKER = "booklooker"; const val SOURCE_REBUY = "rebuy"; const val SOURCE_KLEINANZEIGEN = "kleinanzeigen"; const val SOURCE_EBAY = "ebay" }
 }
 
 @Entity(tableName = "check_run")
