@@ -205,6 +205,9 @@ interface BookDao {
     fun observeLatest(source: String): Flow<List<CheckHistory>>
     @Query("SELECT * FROM check_history WHERE source = :source AND id IN (SELECT MAX(id) FROM check_history WHERE source = :source GROUP BY isbn)")
     suspend fun latest(source: String): List<CheckHistory>
+    /** Newest row per buyer and ISBN for several sources (further cash buyers). */
+    @Query("SELECT * FROM check_history WHERE source IN (:sources) AND id IN (SELECT MAX(id) FROM check_history WHERE source IN (:sources) GROUP BY source, isbn)")
+    fun observeLatestOf(sources: List<String>): Flow<List<CheckHistory>>
     @Query("DELETE FROM check_history WHERE id NOT IN (SELECT id FROM check_history ORDER BY checkedAt DESC LIMIT 3000)")
     suspend fun pruneHistory()
 }

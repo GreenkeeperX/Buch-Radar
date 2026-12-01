@@ -14,8 +14,8 @@ import de.buchradar.app.data.BuchRadarDatabase
 import de.buchradar.app.data.CheckHistory
 import de.buchradar.app.network.Booklooker
 import de.buchradar.app.network.BooklookerSource
-import de.buchradar.app.network.Rebuy
-import de.buchradar.app.network.RebuySource
+import de.buchradar.app.network.BuyerSource
+import de.buchradar.app.network.Buyers
 import de.buchradar.app.network.SourceStop
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
@@ -24,13 +24,19 @@ import java.util.concurrent.TimeUnit
 object BooklookerRefresh {
     private const val WORK_NAME = "booklooker-refresh"
 
-    /** Opt-in setting for the unofficial buy-back comparison (rebuy); off until switched on in the settings. */
-    fun otherBuyers(context: Context): Boolean =
-        context.applicationContext.getSharedPreferences("buchradar_settings", Context.MODE_PRIVATE).getBoolean("other_buyers", false)
+    /** Opt-in setting per further buyer (rebuy, Studibuch, Buchlando, Buchmaxe); all off until switched on. */
+    fun enabled(context: Context, buyer: BuyerSource): Boolean =
+        context.applicationContext.getSharedPreferences("buchradar_settings", Context.MODE_PRIVATE).getBoolean(buyer.prefKey, false)
+
+    fun anyBuyer(context: Context) = Buyers.all.any { enabled(context, it) }
+
+    /** Minimum sale value a buyer published, in cent (for the later sales plan). */
+    fun minCents(context: Context, buyerId: String): Int? =
+        context.applicationContext.getSharedPreferences("buchradar_diagnostics", Context.MODE_PRIVATE).getInt("buyer_min_$buyerId", 0).takeIf { it > 0 }
 
     fun schedule(context: Context) {
         AccessKeys.init(context)
-        if (!BooklookerSource.enabled() && !otherBuyers(context)) return
+        if (!BooklookerSource.enabled() && !anyBuyer(context)) return
         val request = OneTimeWorkRequestBuilder<BooklookerWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
@@ -41,29 +47,37 @@ object BooklookerRefresh {
     /** Returns true when books are left for a later run. */
     suspend fun run(context: Context): Boolean {
         AccessKeys.init(context)
-        val rebuyLeft = if (otherBuyers(context)) runRebuy(context) else false
-        return runBooklooker(context) || rebuyLeft
+        var left = false
+        for (buyer in Buyers.all) if (enabled(context, buyer)) left = runBuyer(context, buyer) || left
+        return runBooklooker(context) || left
     }
 
-    private suspend fun runRebuy(context: Context): Boolean {
-        if (System.currentTimeMillis() < RebuySource.pausedUntil(context)) return false
+    private suspend fun runBuyer(context: Context, buyer: BuyerSource): Boolean {
+        if (System.currentTimeMillis() < buyer.pausedUntil(context)) return false
         val dao = BuchRadarDatabase.get(context).bookDao()
-        val latest = dao.latest(CheckHistory.SOURCE_REBUY).associate { it.isbn to it.checkedAt }
+        val latest = dao.latest(buyer.id).associate { it.isbn to it.checkedAt }
         val due = Booklooker.due(dao.getAll().map { it.isbn to it.soldAt }, latest, System.currentTimeMillis())
             .filter { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it) == it }
+        if (due.isEmpty()) return false
         val deadline = System.currentTimeMillis() + 4 * 60_000L
-        for (batch in due.chunked(Rebuy.BATCH)) {
-            if (System.currentTimeMillis() > deadline) return true
-            val offers = try { RebuySource.offers(context, batch) } catch (stop: SourceStop) {
-                AppLog.add(context, "${stop.message}; Pause"); return false
-            } ?: return true
-            val at = System.currentTimeMillis()
-            offers.forEach { (isbn, offer) ->
-                dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = at, status = offer.status.name, priceCents = offer.priceCents,
-                    source = CheckHistory.SOURCE_REBUY, buyer = "rebuy"))
+        try {
+            if (minCents(context, buyer.id) == null) buyer.minCents(context)?.let {
+                context.applicationContext.getSharedPreferences("buchradar_diagnostics", Context.MODE_PRIVATE).edit().putInt("buyer_min_${buyer.id}", it).apply()
             }
+            for (batch in due.chunked(buyer.batch)) {
+                if (System.currentTimeMillis() > deadline) return true
+                val offers = buyer.offers(context, batch) ?: return true
+                val at = System.currentTimeMillis()
+                offers.forEach { (isbn, offer) ->
+                    dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = at, status = offer.status.name, priceCents = offer.priceCents,
+                        source = buyer.id, buyer = buyer.label))
+                }
+                if (offers.size < batch.size) return true
+            }
+        } catch (stop: SourceStop) {
+            AppLog.add(context, "${stop.message}; Pause"); return false
         }
-        if (due.isNotEmpty()) { dao.pruneHistory(); AppLog.add(context, "rebuy: ${due.size} Bücher abgefragt") }
+        dao.pruneHistory(); AppLog.add(context, "${buyer.label}: ${due.size} Bücher abgefragt")
         return false
     }
 

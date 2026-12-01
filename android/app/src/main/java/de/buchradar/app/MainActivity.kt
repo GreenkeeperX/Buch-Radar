@@ -195,8 +195,8 @@ class MainActivity : ComponentActivity() {
                 val offersByIsbn = remember(offerHistory) { offerHistory.groupBy { it.isbn } }
                 val booklookerRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER).collectAsState(initial = emptyList())
                 val booklookerByIsbn = remember(booklookerRows) { booklookerRows.associateBy { it.isbn } }
-                val rebuyRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_REBUY).collectAsState(initial = emptyList())
-                val rebuyByIsbn = remember(rebuyRows) { rebuyRows.associateBy { it.isbn } }
+                val buyerRows by dao.observeLatestOf(de.buchradar.app.network.Buyers.sourceIds).collectAsState(initial = emptyList())
+                val buyersByIsbn = remember(buyerRows) { buyerRows.groupBy { it.isbn } }
                 val bookListState = rememberLazyListState()
                 var filterMenuOpen by remember { mutableStateOf(false) }
                 // While typing (field focused and keyboard shown), the navigation steps aside so the bottom
@@ -873,8 +873,8 @@ class MainActivity : ComponentActivity() {
                                             val now = System.currentTimeMillis()
                                             val momox = de.buchradar.app.domain.BookListQuery.offeredCents(book)
                                             de.buchradar.app.domain.Elsewhere.note(momox, book.lastCheckedAt,
-                                                listOfNotNull(rebuyByIsbn[book.isbn]?.takeIf { it.status == "BUYS" && it.priceCents != null }
-                                                    ?.let { de.buchradar.app.domain.Elsewhere.BuyBack("rebuy", it.priceCents!!, it.checkedAt) }),
+                                                buyersByIsbn[book.isbn].orEmpty().filter { it.status == "BUYS" && it.priceCents != null }
+                                                    .map { de.buchradar.app.domain.Elsewhere.BuyBack(it.buyer ?: de.buchradar.app.network.Buyers.label(it.source), it.priceCents!!, it.checkedAt) },
                                                 booklookerByIsbn[book.isbn]?.let { de.buchradar.app.network.Booklooker.clearlyAbove(it.checkedAt, it.offers, it.priceCents, momox, now) } == true,
                                                 now)
                                         }

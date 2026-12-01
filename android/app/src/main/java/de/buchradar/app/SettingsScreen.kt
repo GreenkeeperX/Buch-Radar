@@ -44,7 +44,6 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
     var page by rememberSaveable { mutableStateOf("settings") }
     var automatic by remember { mutableStateOf(prefs.getBoolean("auto_check", false)) }
     var days by remember { mutableStateOf(prefs.getInt("auto_check_days", 7)) }
-    var otherBuyers by remember { mutableStateOf(prefs.getBoolean("other_buyers", false)) }
     var notifications by remember { mutableStateOf(prefs.getBoolean("notifications", false)) }
     var threshold by remember { mutableStateOf(if (prefs.getBoolean("notify_threshold", false)) prefs.getInt("notify_threshold_cents", 1000) else 0) }
     var log by remember { mutableStateOf(AppLog.read(context)) }
@@ -106,8 +105,14 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                             item { ChoiceMenu(if(days == 1) "Täglich" else "Wöchentlich", listOf("1" to "Täglich", "7" to "Wöchentlich")) { days = it.toInt(); prefs.edit().putInt("auto_check_days", days).apply(); MomoxWorkScheduler.configure(context, true, days) } }
                             item { Text("Android startet die Prüfung bei verfügbarer Verbindung. Der genaue Zeitpunkt kann variieren.", style = MaterialTheme.typography.bodyMedium) }
                         }
-                        item { SwitchRow("Auch rebuy-Ankaufspreise vergleichen", otherBuyers) { otherBuyers = it; prefs.edit().putBoolean("other_buyers", it).apply(); if (it) BooklookerRefresh.schedule(context) } }
-                        item { Text("Höchstens einmal täglich, nur ISBNs deiner Bücher. rebuy bietet dafür keine offizielle Schnittstelle; bei einer Sperre pausiert die App diese Quelle.", style = MaterialTheme.typography.bodyMedium) }
+                        item { de.buchradar.app.ui.SectionTitle("Weitere Ankäufer vergleichen") }
+                        de.buchradar.app.network.Buyers.all.forEach { buyer ->
+                            item(key = "buyer_${buyer.id}") {
+                                var on by remember { mutableStateOf(prefs.getBoolean(buyer.prefKey, false)) }
+                                SwitchRow(buyer.label, on) { on = it; prefs.edit().putBoolean(buyer.prefKey, it).apply(); if (it) BooklookerRefresh.schedule(context) }
+                            }
+                        }
+                        item { Text("Höchstens einmal täglich, nur ISBNs deiner unverkauften Bücher. Diese Ankäufer bieten keine offizielle Schnittstelle; bei einer Sperre pausiert die App die Quelle.", style = MaterialTheme.typography.bodyMedium) }
                         item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Benachrichtigungen") }
                         item { SwitchRow("Melden, wenn neue Bücher ankaufbar sind oder die Schwelle erreicht ist", notifications) { enabled ->
                             if (enabled && Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -149,7 +154,7 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                     "access" -> accessPage(accessState, testAccess)
                     "privacy" -> {
                         item { de.buchradar.app.ui.SectionTitle("Kamera"); Text("Barcode und Text werden auf dem Gerät erkannt. Kamerabilder werden nicht hochgeladen. Bei einem einzelnen Buch vergleicht die App das Foto auf dem Gerät mit den Katalogcovern der Treffer (OpenCV, Apache-2.0); das Foto wird danach verworfen. Findet die Suche nichts Passendes, liest die App den Titel zusätzlich mit Tesseract (Apache-2.0) für alte Schriften, ebenfalls nur auf dem Gerät.") }
-                        item { de.buchradar.app.ui.SectionTitle("Online-Suche"); Text("Suchtext oder ISBN werden an Open Library, Google Books und bei Bedarf die Deutsche Nationalbibliothek gesendet. Die Dienste erhalten dabei auch die Netzwerkadresse. Momox erhält die zu prüfende ISBN. Wenn eingeschaltet, erhält rebuy einmal täglich die ISBNs deiner unverkauften Bücher, booklooker (mit eingetragenem Zugang) ebenso. Suche und Ankaufspreise benötigen Internet.") }
+                        item { de.buchradar.app.ui.SectionTitle("Online-Suche"); Text("Suchtext oder ISBN werden an Open Library, Google Books und bei Bedarf die Deutsche Nationalbibliothek gesendet. Die Dienste erhalten dabei auch die Netzwerkadresse. Momox erhält die zu prüfende ISBN. Eingeschaltete weitere Ankäufer (rebuy, Studibuch, Buchlando, Buchmaxe) erhalten einmal täglich die ISBNs deiner unverkauften Bücher, booklooker (mit eingetragenem Zugang) ebenso. Suche und Ankaufspreise benötigen Internet.") }
                         item { de.buchradar.app.ui.SectionTitle("Deine Daten"); Text("Die Bücherliste bleibt lokal. Offene Regal-Funde werden mit erkanntem Text und Katalogtreffern lokal gespeichert, ohne Kameraaufnahmen. Sie sind nicht Teil des Bücherlisten-Exports oder der Systemsicherung. Android kann Einstellungen gemäß deinen Geräteoptionen sichern. Bücherliste, Diagnose, offene Prüfaufträge und eingetragene Zugänge sind von der Systemsicherung ausgeschlossen. Für einen Gerätewechsel bitte die Bücherliste exportieren und auf dem neuen Gerät importieren. Exportierte Bücherlisten enthalten deinen privaten Bestand.") }
                         item { de.buchradar.app.ui.SectionTitle("Ankauf"); Text("Bücher-Radar verkauft keine Bücher automatisch. Ein angezeigtes Angebot ersetzt nicht die Prüfung von Ausgabe und Zustand beim Verkaufsabschluss bei Momox.") }
                         item {
