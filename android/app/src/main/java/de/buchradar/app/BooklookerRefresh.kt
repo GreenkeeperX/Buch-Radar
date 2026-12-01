@@ -125,7 +125,7 @@ object BooklookerRefresh {
             if (System.currentTimeMillis() > deadline) return true
             val answer = try { BooklookerSource.search(context, book.title!!, book.author!!, maxWaitMillis = 60_000L) }
                 catch (stop: SourceStop) { AppLog.add(context, "${stop.message}; Pause"); return false } ?: return true
-            answer.code?.let { AppLog.add(context, "booklooker-Suche: unerwartete Antwortform ($it), als keine Treffer gewertet") }
+            answer.code?.let { AppLog.add(context, "booklooker-Suche: Antwort ohne Trefferliste (${it.take(120)}), als keine Treffer gewertet") }
             val hits = answer.value ?: continue
             val matches = Booklooker.similar(book.title, book.author, hits)
             dao.insertHistory(CheckHistory(isbn = Booklooker.bookKey(book.id), checkedAt = System.currentTimeMillis(),
