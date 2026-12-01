@@ -69,9 +69,12 @@ fun BookDetailsScreen(
     val booklookerRow = booklookerRows.firstOrNull { book.isbn.isNotBlank() && it.isbn == book.isbn && it.status != "INVALID" }
     val similarRow = booklookerRows.firstOrNull { book.isbn.isBlank() && it.isbn == de.buchradar.app.network.Booklooker.bookKey(book.id) }
     val offerMarks by dao.observeOfferMarks().collectAsState(initial = emptyList())
-    val buyerHistory by dao.observeHistoryOf(book.isbn, de.buchradar.app.network.Buyers.sourceIds + de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER).collectAsState(initial = emptyList())
-    val buyerRows by dao.observeLatestOf(de.buchradar.app.network.Buyers.sourceIds).collectAsState(initial = emptyList())
-    val bookBuyerRows = buyerRows.filter { book.isbn.isNotBlank() && it.isbn == book.isbn }
+    val buyerHistory by dao.observeOtherHistory(book.isbn).collectAsState(initial = emptyList())
+    val buyerRows by dao.observeLatestBuyers().collectAsState(initial = emptyList())
+    val bookBuyerRows = buyerRows.filter { book.isbn.isNotBlank() && it.isbn == book.isbn }.let { rows ->
+        val keep = de.buchradar.app.domain.BuyerMerge.keep(rows.map { de.buchradar.app.domain.BuyerMerge.Row(it.source, it.seenAt, it.source.startsWith("wzm-")) }, System.currentTimeMillis())
+        rows.filter { it.source in keep }
+    }
         .sortedWith(compareByDescending<de.buchradar.app.data.CheckHistory> { it.priceCents ?: -1 }.thenBy { it.source })
     var booklookerSimilar by remember(book.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(book.id, book.title, book.author) {
@@ -138,7 +141,8 @@ fun BookDetailsScreen(
                         marks.filter { it.mark == de.buchradar.app.data.OfferMark.CONFIRM }.associate { it.source to it.priceCents },
                         booklookerRow?.takeIf { (it.offers ?: 0) > 0 }?.priceCents)
                     val others = bookBuyerRows.map { row ->
-                        BuyerOffer(row.buyer ?: de.buchradar.app.network.Buyers.label(row.source), row.priceCents.takeIf { row.status == "BUYS" },
+                        BuyerOffer((row.buyer ?: de.buchradar.app.network.Buyers.label(row.source)) + if (row.source.startsWith("wzm-")) " (über Werzahltmehr)" else "",
+                            row.priceCents.takeIf { row.status == "BUYS" },
                             row.seenAt, BooklookerRefresh.minCents(context, row.source), unknown = row.status == "UNKNOWN",
                             source = row.source, check = statuses[row.source] ?: de.buchradar.app.domain.OfferCheck.Status.OK)
                     }

@@ -195,8 +195,14 @@ class MainActivity : ComponentActivity() {
                 val offersByIsbn = remember(offerHistory) { offerHistory.groupBy { it.isbn } }
                 val booklookerRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER).collectAsState(initial = emptyList())
                 val booklookerByIsbn = remember(booklookerRows) { booklookerRows.associateBy { it.isbn } }
-                val buyerRows by dao.observeLatestOf(de.buchradar.app.network.Buyers.sourceIds).collectAsState(initial = emptyList())
-                val buyersByIsbn = remember(buyerRows) { buyerRows.groupBy { it.isbn } }
+                val buyerRows by dao.observeLatestBuyers().collectAsState(initial = emptyList())
+                val buyersByIsbn = remember(buyerRows) {
+                    val now = System.currentTimeMillis()
+                    buyerRows.groupBy { it.isbn }.mapValues { (_, rows) ->
+                        val keep = de.buchradar.app.domain.BuyerMerge.keep(rows.map { de.buchradar.app.domain.BuyerMerge.Row(it.source, it.seenAt, it.source.startsWith("wzm-")) }, now)
+                        rows.filter { it.source in keep }
+                    }
+                }
                 val offerMarks by dao.observeOfferMarks().collectAsState(initial = emptyList())
                 val marksByIsbn = remember(offerMarks) { offerMarks.groupBy { it.isbn } }
                 val bookListState = rememberLazyListState()

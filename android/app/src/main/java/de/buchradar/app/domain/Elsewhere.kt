@@ -100,3 +100,36 @@ object OfferCheck {
             }
         }
 }
+
+
+/**
+ * One row per buyer: a buyer queried directly and through Werzahltmehr ("wzm-<slug>") is shown once. The direct value
+ * wins while it is at most two days old; otherwise the Werzahltmehr value stands in and is marked as such.
+ */
+object BuyerMerge {
+    const val MAX_DIRECT_AGE = 2 * 86_400_000L
+    data class Row(val source: String, val seenAt: Long, val viaComparison: Boolean)
+
+    fun directOf(source: String): String? = source.removePrefix("wzm-").takeIf { source.startsWith("wzm-") }
+
+    /** Sources to keep among the latest rows of one book. */
+    fun keep(rows: List<Row>, now: Long): Set<String> {
+        val bySource = rows.associateBy { it.source }
+        return rows.filter { row ->
+            val direct = directOf(row.source)
+            if (direct == null) {
+                val fallback = bySource["wzm-${row.source}"]
+                fallback == null || now - row.seenAt <= MAX_DIRECT_AGE
+            } else {
+                val d = bySource[direct]
+                d == null || now - d.seenAt > MAX_DIRECT_AGE
+            }
+        }.map { it.source }.toSet()
+    }
+
+    /** Same-day direct and comparison values that differ by more than half and more than 1 €. */
+    fun disagree(directCents: Int, viaCents: Int): Boolean {
+        val diff = kotlin.math.abs(directCents - viaCents)
+        return diff > 100 && diff > maxOf(directCents, viaCents) * 0.5
+    }
+}

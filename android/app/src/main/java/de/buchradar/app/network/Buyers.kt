@@ -229,8 +229,17 @@ object BuchmaxeBuyer : BuyerSource {
     }
 }
 
+/** Werzahltmehr compares many buyers at once; its run is special (see BooklookerRefresh), this entry is the switch. */
+object WerzahltmehrBuyer : BuyerSource {
+    override val id = WerzahltmehrSource.ID; override val label = "Werzahltmehr (ZOXS u. a.)"; override val prefKey = "buyer_werzahltmehr"; override val batch = 20
+    override fun pausedUntil(context: Context) = WerzahltmehrSource.pausedUntil(context)
+    override suspend fun offers(context: Context, isbns: List<String>): Map<String, Rebuy.Offer>? = null
+    /** Buyers reached through Werzahltmehr are stored as "wzm-<slug>". */
+    fun sourceOf(slug: String) = "wzm-$slug"
+}
+
 object Buyers {
-    val all: List<BuyerSource> = listOf(RebuyBuyer, StudibuchBuyer, BuchlandoBuyer, BuchmaxeBuyer)
+    val all: List<BuyerSource> = listOf(RebuyBuyer, StudibuchBuyer, BuchlandoBuyer, BuchmaxeBuyer, WerzahltmehrBuyer)
     val sourceIds get() = all.map { it.id }
     fun label(id: String) = all.firstOrNull { it.id == id }?.label ?: id
 }

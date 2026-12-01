@@ -228,6 +228,14 @@ interface BookDao {
     /** Full stored history of one ISBN for several sources, oldest first (price chart). */
     @Query("SELECT * FROM check_history WHERE isbn = :isbn AND source IN (:sources) ORDER BY checkedAt")
     fun observeHistoryOf(isbn: String, sources: List<String>): Flow<List<CheckHistory>>
+    /** Newest row per buyer and ISBN of every further cash buyer (all sources except Momox and marketplaces). */
+    @Query("SELECT * FROM check_history WHERE source NOT IN ('momox', 'booklooker', 'ebay', 'werzahltmehr') AND id IN (SELECT MAX(id) FROM check_history WHERE source NOT IN ('momox', 'booklooker', 'ebay', 'werzahltmehr') GROUP BY source, isbn)")
+    fun observeLatestBuyers(): Flow<List<CheckHistory>>
+    /** Full history of one ISBN except Momox (price chart). */
+    @Query("SELECT * FROM check_history WHERE isbn = :isbn AND source NOT IN ('momox', 'werzahltmehr') ORDER BY checkedAt")
+    fun observeOtherHistory(isbn: String): Flow<List<CheckHistory>>
+    @Query("SELECT DISTINCT source FROM check_history WHERE isbn = :isbn AND source LIKE :prefix")
+    suspend fun sourcesLike(isbn: String, prefix: String): List<String>
     /** Newest row per buyer and ISBN for several sources (further cash buyers). */
     @Query("SELECT * FROM check_history WHERE source IN (:sources) AND id IN (SELECT MAX(id) FROM check_history WHERE source IN (:sources) GROUP BY source, isbn)")
     fun observeLatestOf(sources: List<String>): Flow<List<CheckHistory>>

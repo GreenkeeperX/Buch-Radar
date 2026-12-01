@@ -16,6 +16,8 @@ import de.buchradar.app.network.Booklooker
 import de.buchradar.app.network.BooklookerSource
 import de.buchradar.app.network.BuyerSource
 import de.buchradar.app.network.Buyers
+import de.buchradar.app.network.WerzahltmehrBuyer
+import de.buchradar.app.network.WerzahltmehrSource
 import de.buchradar.app.network.SourceStop
 import de.buchradar.app.network.SourceGuard
 import kotlinx.coroutines.CancellationException
@@ -59,7 +61,8 @@ object BooklookerRefresh {
             diagnostics.edit().putBoolean("studibuch_sign_fix", true).apply()
         }
         var left = false
-        for (buyer in Buyers.all) if (enabled(context, buyer)) left = runBuyer(context, buyer) || left
+        for (buyer in Buyers.all) if (enabled(context, buyer) && buyer != WerzahltmehrBuyer) left = runBuyer(context, buyer) || left
+        if (enabled(context, WerzahltmehrBuyer)) left = runWerzahltmehr(context) || left
         return runBooklooker(context) || left
     }
 
@@ -90,6 +93,43 @@ object BooklookerRefresh {
         }
         dao.pruneHistory(); AppLog.add(context, "${buyer.label}: ${due.size} Bücher abgefragt")
         return false
+    }
+
+    /**
+     * Werzahltmehr: one comparison per ISBN, stored per buyer as "wzm-<slug>". Buyers that are queried directly
+     * (and Momox) are skipped there, so nothing is counted twice; a buyer missing from a new answer no longer buys.
+     */
+    private suspend fun runWerzahltmehr(context: Context): Boolean {
+        if (System.currentTimeMillis() < WerzahltmehrSource.pausedUntil(context)) return false
+        val dao = BuchRadarDatabase.get(context).bookDao()
+        val latest = dao.latest(WerzahltmehrSource.ID).associate { it.isbn to it.seenAt }
+        val due = Booklooker.due(dao.getAll().map { it.isbn to it.soldAt }, latest, System.currentTimeMillis())
+            .filter { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it) == it }
+        if (due.isEmpty()) return false
+        val directIds = Buyers.all.filter { it != WerzahltmehrBuyer }.map { it.id }.toSet()
+        val results = try { WerzahltmehrSource.offers(context, due.take(WerzahltmehrBuyer.batch)) }
+            catch (stop: SourceStop) { AppLog.add(context, "${stop.message}; Pause"); return false } ?: return false
+        val at = System.currentTimeMillis()
+        results.forEach { (isbn, offers) ->
+            // Momox is checked by its own queue; every other buyer is kept, direct ones serve as fallback and cross-check.
+            val kept = offers.filter { it.slug != "momox" }
+            kept.filter { it.slug in directIds }.forEach { o ->
+                val directRow = dao.lastHistory(isbn, o.slug)
+                val sameDay = directRow != null && kotlin.math.abs(directRow.seenAt - at) < 86_400_000L
+                if (sameDay && directRow!!.status == "BUYS" && de.buchradar.app.domain.BuyerMerge.disagree(directRow.priceCents ?: 0, o.cents))
+                    AppLog.add(context, "Gegenprobe ${o.name}: direkt ${(directRow.priceCents ?: 0) / 100.0} €, über Werzahltmehr ${o.cents / 100.0} €")
+            }
+            kept.forEach { o -> dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = at, status = "BUYS", priceCents = o.cents,
+                source = WerzahltmehrBuyer.sourceOf(o.slug), buyer = o.name)) }
+            val now = kept.map { WerzahltmehrBuyer.sourceOf(it.slug) }.toSet()
+            dao.sourcesLike(isbn, "wzm-%").filter { it !in now }.forEach { gone ->
+                dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = at, status = "NOT_BUYING", priceCents = null, source = gone,
+                    buyer = dao.lastHistory(isbn, gone)?.buyer))
+            }
+            dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = at, status = "CHECKED", priceCents = null, offers = kept.size, source = WerzahltmehrSource.ID))
+        }
+        dao.pruneHistory(); AppLog.add(context, "Werzahltmehr: ${results.size} Bücher abgefragt")
+        return due.size > WerzahltmehrBuyer.batch
     }
 
     private suspend fun runBooklooker(context: Context): Boolean {
