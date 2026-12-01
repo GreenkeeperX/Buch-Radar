@@ -1,0 +1,1 @@
+{"results": [{"ean": "9783551354013", "title": "Beispieltitel", "buyPrice": 0.48, "maxQty": 1, "buyable": true, "quote": "x", "retry": false, "message": null}, {"ean": "9783423214124", "title": "Zweites", "buyPrice": 0, "maxQty": 0, "buyable": false, "quote": null, "retry": false, "message": "Kein Ankauf"}], "invalid": ["123"], "truncated": 0}

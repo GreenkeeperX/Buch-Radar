@@ -5,6 +5,8 @@ import kotlinx.coroutines.flow.Flow
 
 /** [BookDao.updateBook] result: the new ISBN belongs to another entry. */
 const val ISBN_TAKEN = -1
+/** Ids per statement, below SQLite's 999 bound values. */
+const val SQL_CHUNK = 500
 
 @Dao
 interface BookDao {
@@ -109,7 +111,48 @@ interface BookDao {
     suspend fun updateCheck(isbn: String, status: String, price: Int?, checkedAt: Long)
 
     @Query("UPDATE books SET soldAt = :soldAt WHERE id IN (:ids)")
-    suspend fun updateSoldStatus(ids: List<String>, soldAt: Long?): Int
+    suspend fun updateSoldStatusRaw(ids: List<String>, soldAt: Long?): Int
+
+    @Query("SELECT * FROM books WHERE id IN (:ids)")
+    suspend fun getByIds(ids: List<String>): List<BookEntity>
+
+    @Query("UPDATE books SET soldAt = NULL WHERE id IN (:ids) AND soldAt = :soldAt")
+    suspend fun clearSoldAtRaw(ids: List<String>, soldAt: Long): Int
+
+    /** Sets or clears [soldAt] for any number of books; SQLite allows only 999 bound values per statement. */
+    @Transaction
+    suspend fun updateSoldStatus(ids: List<String>, soldAt: Long?): Int =
+        ids.distinct().chunked(SQL_CHUNK).sumOf { updateSoldStatusRaw(it, soldAt) }
+
+    /**
+     * Marks active books sold at [soldAt] and returns the ids actually changed; a book sold
+     * meanwhile keeps its own date. With [expectedCents] (id to the offer shown when the user
+     * chose) the sale is all or nothing: if any book is gone, sold or at another offer, nothing
+     * is written and null comes back, so the user decides again on current prices.
+     */
+    @Transaction
+    suspend fun markSold(ids: List<String>, soldAt: Long, expectedCents: Map<String, Int?>? = null): List<String>? {
+        val wanted = ids.distinct()
+        val rows = wanted.chunked(SQL_CHUNK).flatMap { getByIds(it) }
+        if (expectedCents != null) {
+            val byId = rows.associateBy { it.id }
+            val unchanged = wanted.all { id ->
+                val book = byId[id] ?: return@all false
+                book.soldAt == null && book.currentPriceCents?.takeIf { book.momoxStatus == "AVAILABLE" && it > 0 } == expectedCents[id]
+            }
+            if (!unchanged) return null
+        }
+        val ready = rows.filter { it.soldAt == null }.map { it.id }
+        ready.chunked(SQL_CHUNK).forEach { updateSoldStatusRaw(it, soldAt) }
+        return ready
+    }
+
+    /** Undo of sales (id to that sale's date) in one transaction: only rows still carrying that date return. */
+    @Transaction
+    suspend fun undoSales(sold: Map<String, Long>): Int =
+        sold.entries.groupBy({ it.value }, { it.key }).entries.sumOf { (soldAt, ids) ->
+            ids.chunked(SQL_CHUNK).sumOf { clearSoldAtRaw(it, soldAt) }
+        }
 
     @Query("UPDATE books SET lastError = :message WHERE isbn = :isbn")
     suspend fun setCheckError(isbn: String, message: String?)
@@ -151,9 +194,62 @@ interface BookDao {
     @Query("SELECT * FROM check_run WHERE id = 1")
     fun observeRun(): Flow<CheckRun?>
     @Insert
-    suspend fun insertHistory(check: CheckHistory)
-    @Query("SELECT * FROM check_history WHERE isbn = :isbn ORDER BY checkedAt DESC LIMIT 30")
+    suspend fun insertHistoryRow(check: CheckHistory)
+    @Query("SELECT * FROM check_history WHERE isbn = :isbn AND source = :source ORDER BY checkedAt DESC, id DESC LIMIT 1")
+    suspend fun lastHistory(isbn: String, source: String): CheckHistory?
+    @Query("UPDATE check_history SET confirmedAt = :at WHERE id = :id")
+    suspend fun confirmHistory(id: Long, at: Long)
+
+    /** Stores only changes per ISBN and source: an equal result just moves the last row's confirmation time. */
+    @androidx.room.Transaction
+    suspend fun insertHistory(check: CheckHistory) {
+        val last = lastHistory(check.isbn, check.source)
+        if (last != null && last.sameResultAs(check) && check.checkedAt >= last.seenAt) confirmHistory(last.id, check.checkedAt)
+        else insertHistoryRow(check)
+    }
+    @Query("SELECT * FROM check_history WHERE isbn = :isbn AND source = 'momox' ORDER BY checkedAt DESC LIMIT 30")
     fun observeHistory(isbn: String): Flow<List<CheckHistory>>
-    @Query("DELETE FROM check_history WHERE id NOT IN (SELECT id FROM check_history ORDER BY checkedAt DESC LIMIT 3000)")
-    suspend fun pruneHistory()
+    /** Successful offers of all books, for the best-price marker in the list. */
+    @Query("SELECT * FROM check_history WHERE status = 'AVAILABLE' AND priceCents > 0 AND source = 'momox'")
+    fun observeOffers(): Flow<List<CheckHistory>>
+    /** Newest row per ISBN of one source, e.g. booklooker asking prices. */
+    @Query("SELECT * FROM check_history WHERE source = :source AND id IN (SELECT MAX(id) FROM check_history WHERE source = :source GROUP BY isbn)")
+    fun observeLatest(source: String): Flow<List<CheckHistory>>
+    @Query("SELECT * FROM check_history WHERE source = :source AND id IN (SELECT MAX(id) FROM check_history WHERE source = :source GROUP BY isbn)")
+    suspend fun latest(source: String): List<CheckHistory>
+    @Query("SELECT * FROM offer_marks")
+    fun observeOfferMarks(): Flow<List<OfferMark>>
+    @Query("SELECT * FROM offer_marks")
+    suspend fun offerMarks(): List<OfferMark>
+    @androidx.room.Upsert
+    suspend fun setOfferMark(mark: OfferMark)
+    @Query("DELETE FROM offer_marks WHERE isbn = :isbn AND source = :source")
+    suspend fun clearOfferMark(isbn: String, source: String)
+    /** Full stored history of one ISBN for several sources, oldest first (price chart). */
+    @Query("SELECT * FROM check_history WHERE isbn = :isbn AND source IN (:sources) ORDER BY checkedAt")
+    fun observeHistoryOf(isbn: String, sources: List<String>): Flow<List<CheckHistory>>
+    /** Newest row per buyer and ISBN of every further cash buyer (all sources except Momox and marketplaces). */
+    @Query("SELECT * FROM check_history WHERE source NOT IN ('momox', 'booklooker', 'ebay', 'werzahltmehr', 'kleinanzeigen', 'buono', 'bookbot') AND id IN (SELECT MAX(id) FROM check_history WHERE source NOT IN ('momox', 'booklooker', 'ebay', 'werzahltmehr', 'kleinanzeigen', 'buono', 'bookbot') GROUP BY source, isbn)")
+    fun observeLatestBuyers(): Flow<List<CheckHistory>>
+    /** Per source the oldest "last seen" over unsold books (how stale the rotation is). */
+    @Query("""SELECT source, MIN(COALESCE(confirmedAt, checkedAt)) AS oldest, COUNT(*) AS books FROM check_history
+        WHERE id IN (SELECT MAX(id) FROM check_history GROUP BY source, isbn)
+        AND (isbn IN (SELECT isbn FROM books WHERE soldAt IS NULL) OR isbn LIKE 'book:%') GROUP BY source""")
+    suspend fun oldestPerSource(): List<SourceAge>
+    /** Full history of one ISBN except Momox (price chart). */
+    @Query("SELECT * FROM check_history WHERE isbn = :isbn AND source NOT IN ('momox', 'werzahltmehr') ORDER BY checkedAt")
+    fun observeOtherHistory(isbn: String): Flow<List<CheckHistory>>
+    @Query("SELECT DISTINCT source FROM check_history WHERE isbn = :isbn AND source LIKE :prefix")
+    suspend fun sourcesLike(isbn: String, prefix: String): List<String>
+    /** Newest row per buyer and ISBN for several sources (further cash buyers). */
+    @Query("SELECT * FROM check_history WHERE source IN (:sources) AND id IN (SELECT MAX(id) FROM check_history WHERE source IN (:sources) GROUP BY source, isbn)")
+    fun observeLatestOf(sources: List<String>): Flow<List<CheckHistory>>
+    @Query("DELETE FROM check_history WHERE source = :source")
+    suspend fun deleteSource(source: String)
+    /** Per ISBN and source at most [HISTORY_PER_SOURCE] changes and nothing older than three years. */
+    @Query("""DELETE FROM check_history WHERE checkedAt < :cutoff OR id IN (SELECT h.id FROM check_history h WHERE
+        (SELECT COUNT(*) FROM check_history n WHERE n.isbn = h.isbn AND n.source = h.source AND
+         (n.checkedAt > h.checkedAt OR (n.checkedAt = h.checkedAt AND n.id > h.id))) >= 200)""")
+    suspend fun pruneHistoryBefore(cutoff: Long)
+    suspend fun pruneHistory() = pruneHistoryBefore(System.currentTimeMillis() - 3L * 365 * 86_400_000L)
 }

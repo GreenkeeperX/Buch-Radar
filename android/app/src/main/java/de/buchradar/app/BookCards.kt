@@ -1,17 +1,25 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package de.buchradar.app
 
+import de.buchradar.app.ui.ActionButtonHeight
+import de.buchradar.app.domain.BookListQuery
+import de.buchradar.app.ui.ImportantButtonHeight
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -76,84 +85,77 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-data class MomoxSummary(val available: Int, val unavailable: Int, val errors: Int, val totalValueCents: Int = 0)
-
 internal fun formatDateTime(millis: Long): String = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.GERMANY).format(Date(millis))
 
-/** Compact overview above the list: count and current total purchase value. */
+/**
+ * Overview above the list: title and counts, then the purchase value with the sale action.
+ * Stacked rather than side by side, so large system fonts never squeeze the title into broken words.
+ */
 @Composable
-internal fun ListOverview(title: String, totals: BookListTotals, showValue: Boolean) {
-    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleLarge)
-            Text(
-                buildString {
-                    append(if (totals.count == 1) "1 Buch" else "${totals.count} Bücher")
-                    if (showValue && totals.uncheckedCount > 0) append(" · ${totals.uncheckedCount} ungeprüft")
-                    if (showValue && totals.errorCount > 0) append(" · ${totals.errorCount} mit Fehler")
-                },
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        if (showValue && totals.availableCount > 0) {
+internal fun ListOverview(title: String, totals: BookListTotals, showValue: Boolean, onSell: (() -> Unit)? = null) {
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        Text(
+            buildString {
+                append(if (totals.count == 1) "1 Buch" else "${totals.count} Bücher")
+                if (showValue && totals.uncheckedCount > 0) append(" · ${totals.uncheckedCount} ungeprüft")
+                if (showValue && totals.errorCount > 0) append(" · ${totals.errorCount} mit Fehler")
+            },
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (showValue && totals.availableCount > 0) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             val status = LocalStatusColors.current
-            Column(horizontalAlignment = Alignment.End, modifier = Modifier.semantics(mergeDescendants = true) {}) {
+            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                 Text(formatEuro(totals.availableValueCents), style = MaterialTheme.typography.titleLarge,
                     color = status.success, fontWeight = FontWeight.Bold)
                 Text("Ankauf für ${totals.availableCount} ${if (totals.availableCount == 1) "Buch" else "Bücher"}",
                     style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-        }
-    }
-}
-
-/**
- * One compact line for Momox: the last result (tap for the value, × to hide) and the check
- * action. Without a result it says what the check does, so first-time users know.
- */
-@Composable
-internal fun MomoxActionRow(summary: MomoxSummary?, expanded: Boolean, canCheck: Boolean,
-    onToggle: () -> Unit, onDismiss: () -> Unit, onCheck: () -> Unit) {
-    val status = LocalStatusColors.current
-    val scheme = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (summary != null) {
-                // Label and values on two short lines, so the row never wraps mid-phrase.
-                Column(Modifier.weight(1f).clickable(onClickLabel = if (expanded) "Weniger anzeigen" else "Ankaufwert anzeigen", onClick = onToggle)
-                    .padding(vertical = 4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Letzte Prüfung", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
-                        Icon(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, contentDescription = null,
-                            tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                    }
-                    Text(
-                        buildAnnotatedString {
-                            withStyle(SpanStyle(color = if (summary.available > 0) status.success else scheme.onSurfaceVariant, fontWeight = FontWeight.Bold)) {
-                                append("${summary.available} Ankauf")
-                            }
-                            append(" · ${summary.unavailable} ohne")
-                            if (summary.errors > 0) withStyle(SpanStyle(color = scheme.error, fontWeight = FontWeight.Bold)) { append(" · ${summary.errors} Fehler") }
-                        },
-                        style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
-                }
-                IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, contentDescription = "Ergebnis ausblenden", tint = scheme.onSurfaceVariant) }
-            } else Text("Ankaufpreise für deine Bücher abfragen", Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
-            if (canCheck) FilledTonalButton(onClick = onCheck, contentPadding = PaddingValues(horizontal = 14.dp)) {
-                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Momox prüfen")
+            if (onSell != null) FilledTonalButton(onClick = onSell, modifier = Modifier.padding(start = 8.dp).heightIn(min = ActionButtonHeight)) {
+                Text("Verkaufen")
             }
         }
-        if (summary != null && expanded) Text("Ankaufwert dieser Prüfung: ${formatEuro(summary.totalValueCents.toLong())}",
-            style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp))
+    }
+}
+
+/** "heute 14:05", "gestern 09:12" or "21.11.2026": short enough for one quiet line. */
+internal fun formatCheckedAt(millis: Long, now: Long = System.currentTimeMillis()): String {
+    fun midnight(t: Long) = java.util.Calendar.getInstance().apply {
+        timeInMillis = t; set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    val time = SimpleDateFormat("HH:mm", Locale.GERMANY).format(Date(millis))
+    // Rounded day difference between local midnights, so daylight saving and year ends count right.
+    return when (Math.round((midnight(now) - midnight(millis)) / 86_400_000.0)) {
+        0L -> "heute $time"
+        1L -> "gestern $time"
+        else -> SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY).format(Date(millis))
     }
 }
 
 @Composable
-@OptIn(ExperimentalFoundationApi::class)
+internal fun MomoxActionRow(lastCheckedAt: Long?, errors: Int, canCheck: Boolean, checkDue: Boolean, onShowErrors: () -> Unit, onCheck: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.Center) {
+        lastCheckedAt?.let {
+            Text("Geprüft ${formatCheckedAt(it)}", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+        }
+        if (errors > 0) TextButton(onClick = onShowErrors, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("$errors Fehler im Bestand", color = scheme.error)
+        }
+        val label: @Composable () -> Unit = {
+            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Momox prüfen")
+        }
+        // Quiet link while the list is fresh; a real button once a check is due.
+        if (canCheck && checkDue) FilledTonalButton(onClick = onCheck, modifier = Modifier.heightIn(min = ImportantButtonHeight)) { label() }
+        else if (canCheck) TextButton(onClick = onCheck, modifier = Modifier.heightIn(min = 48.dp)) { label() }
+    }
+}
+
+@Composable
+@OptIn(ExperimentalFoundationApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 internal fun BookCard(
     book: BookEntity,
     selectionMode: Boolean,
@@ -167,7 +169,13 @@ internal fun BookCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onMomoxCheck: () -> Unit,
-    onMarkSold: () -> Unit
+    /** Best Momox offer from the stored checks; null when there is not enough history. */
+    best: de.buchradar.app.domain.BestPrice.Status? = null,
+    onMarkSold: () -> Unit,
+    /** "Anderswo mehr" / "Anderswo verkäuflich" when another source is clearly above Momox; details only in the book view. */
+    elsewhere: de.buchradar.app.domain.Elsewhere.Note? = null,
+    /** In "Nach Ankäufer": the section buyer's price shown large, Momox small as reference. */
+    buyerPrice: Pair<String, Int>? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     Card(
@@ -185,18 +193,27 @@ internal fun BookCard(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(book.title ?: "Unbekannter Titel", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 book.author?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                Text(
-                    (if (book.isbn.isBlank()) "ISBN fehlt" else "ISBN ${BookInputFormat.displayIsbn(book.isbn)}") + (book.publicationYear?.let { " · $it" } ?: ""),
-                    style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
+                // Without ISBN the hint stands once, at the Momox status below; this line then only shows the year.
+                val idLine = listOfNotNull(book.isbn.takeIf(String::isNotBlank)?.let(BookInputFormat::screenIsbn), book.publicationYear?.toString()).joinToString(" · ")
+                if (idLine.isNotEmpty()) Text(idLine, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MomoxStatusPill(book)
-                    if (checkQueued) Text("wird geprüft …", style = MaterialTheme.typography.labelLarge, color = scheme.primary)
+                // Wraps whole items to the next line at large font sizes instead of breaking words.
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val centred = Modifier.align(Alignment.CenterVertically)
+                    if (buyerPrice != null) {
+                        val status = de.buchradar.app.ui.LocalStatusColors.current
+                        Box(centred) { de.buchradar.app.ui.StatusPill(formatEuro(buyerPrice.second.toLong()), status.successContainer, status.onSuccessContainer, strong = true) }
+                        Text(buyerPrice.first, centred, style = MaterialTheme.typography.bodyMedium)
+                        BookListQuery.offeredCents(book)?.let { Text("Momox ${formatEuro(it.toLong())}", centred, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant) }
+                    } else Box(centred) { MomoxStatusPill(book) }
+                    // Short, in normal type behind the price; symbol and words, not colour alone.
+                    if (!isSold && best != null && BookListQuery.offeredCents(book) != null) Box(centred) { BestPriceMark(best) }
+                    if (!isSold && elsewhere != null) ElsewhereNote(elsewhere, centred)
+                    if (checkQueued) Text("wird geprüft …", centred, style = MaterialTheme.typography.labelLarge, color = scheme.primary)
                     // Direct check only where it is useful: never checked or the last attempt failed.
                     else if (!isSold && !selectionMode && book.isbn.isNotBlank() && (book.lastCheckedAt == null || book.lastAttemptStatus == "ERROR"))
                         TextButton(onClick = onMomoxCheck, contentPadding = PaddingValues(horizontal = 8.dp),
-                            modifier = Modifier.semantics { contentDescription = "${book.title ?: "Buch"} bei Momox prüfen" }) { Text("Prüfen") }
+                            modifier = centred.semantics { contentDescription = "${book.title ?: "Buch"} bei Momox prüfen" }) { Text("Prüfen") }
                 }
                 when {
                     book.lastAttemptStatus == "ERROR" -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -243,7 +260,7 @@ internal fun CandidateCard(candidate: CatalogBook, alreadyAdded: Boolean, isSold
                 listOfNotNull(candidate.publisher, candidate.publicationYear?.toString()).takeIf { it.isNotEmpty() }?.let {
                     Text(it.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
                 }
-                Text(candidate.isbn?.let { "ISBN ${BookInputFormat.displayIsbn(it)}" } ?: "Keine ISBN",
+                Text(candidate.isbn?.let { BookInputFormat.screenIsbn(it) } ?: "Keine ISBN",
                     style = MaterialTheme.typography.labelLarge, color = scheme.primary, fontWeight = FontWeight.Bold)
                 candidate.textSimilarity?.let {
                     val (label, container, content) = when {
@@ -253,7 +270,8 @@ internal fun CandidateCard(candidate: CatalogBook, alreadyAdded: Boolean, isSold
                     }
                     StatusPill(label, container, content)
                 }
-                candidate.visualSimilarity?.let { Text("Coverähnlichkeit: $it/100 · experimentell", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant) }
+                // Only ever a positive hint: the photographed cover shows this edition's design.
+                if (candidate.coverConfirmed) StatusPill("Cover passt zu deinem Foto", status.successContainer, status.onSuccessContainer, maxLines = 3)
                 var showSources by rememberSaveable(candidate.candidateId) { mutableStateOf(false) }
                 if (candidate.sources.isNotEmpty()) TextButton(onClick = { showSources = !showSources }, contentPadding = ButtonDefaults.TextButtonContentPadding) {
                     if (candidate.conflictingFields.isNotEmpty()) Icon(Icons.Filled.Warning, null, tint = scheme.tertiary, modifier = Modifier.size(18.dp).padding(end = 4.dp))
@@ -267,7 +285,9 @@ internal fun CandidateCard(candidate: CatalogBook, alreadyAdded: Boolean, isSold
                         values.forEach { value -> Text("$label: ${value.value} (${value.sources.joinToString()})", style = MaterialTheme.typography.bodyMedium) }
                     }
                 }
-                Button(onClick = onClick, enabled = !alreadyAdded, modifier = Modifier.fillMaxWidth()) {
+                // Catalog entries without ISBN can be kept, but Momox will never buy them.
+                if (candidate.isbn == null) Text(BookListQuery.NO_ISBN_HINT, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                Button(onClick = onClick, enabled = !alreadyAdded, modifier = Modifier.fillMaxWidth().heightIn(min = ImportantButtonHeight)) {
                     Text(when { alreadyAdded -> "Bereits in Liste"; isSold -> "Zurück in meine Bücher"; candidate.isbn == null -> "Ohne ISBN erfassen"; else -> "Buch hinzufügen" })
                 }
             }
@@ -304,7 +324,7 @@ internal fun EditBookDialog(
             }
         },
         confirmButton = {
-            FilledTonalButton(enabled = !saving, onClick = {
+            FilledTonalButton(modifier = Modifier.heightIn(min = ActionButtonHeight), enabled = !saving, onClick = {
                 scope.launch {
                     saving = true
                     // A database failure must not crash the dialog; show it instead.
@@ -317,4 +337,68 @@ internal fun EditBookDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text("Abbrechen") } }
     )
+}
+
+/** "★ Bestpreis" (gold) or "unter Bestpreis" of Momox' own history (muted red): the colour only repeats what the words say. */
+@Composable
+internal fun BestPriceMark(best: de.buchradar.app.domain.BestPrice.Status, long: Boolean = false) {
+    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    val gold = if (dark) androidx.compose.ui.graphics.Color(0xFFF2C14E) else androidx.compose.ui.graphics.Color(0xFF8A6200)
+    val text = when {
+        best.atBest -> "★ Bestpreis"
+        long -> "${formatEuro(best.belowCents.toLong())} unter Momox-Bestpreis vom ${java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.GERMANY).format(java.util.Date(best.bestAt))} (${formatEuro(best.bestCents.toLong())})"
+        else -> "unter Bestpreis"
+    }
+    Text(text, style = MaterialTheme.typography.labelLarge, color = if (best.atBest) gold else MaterialTheme.colorScheme.error)
+}
+
+
+/**
+ * "Ankauf bei **rebuy**" (confirmed price, green buyer name) or "Anderswo evtl. mehr" (marketplace asking prices, amber).
+ * TalkBack hears whether the price is confirmed.
+ */
+@Composable
+internal fun ElsewhereNote(note: de.buchradar.app.domain.Elsewhere.Note, modifier: Modifier = Modifier) {
+    val status = de.buchradar.app.ui.LocalStatusColors.current
+    val accent = if (note.sure) status.success else status.caution
+    val strong = androidx.compose.ui.text.SpanStyle(color = accent, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+    val text = androidx.compose.ui.text.buildAnnotatedString {
+        when {
+            note.gainCents != null -> { withStyle(strong) { append("+" + de.buchradar.app.domain.Elsewhere.euro(note.gainCents).replace(' ', '\u00A0')) }; append(" bei " + note.buyer.orEmpty()) }
+            note.buyer == null -> withStyle(strong.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)) { append(note.prefix) }
+            else -> { append(note.prefix); withStyle(strong) { append(note.buyer) } }
+        }
+    }
+    val spoken = if (note.gainCents != null) "${"%.2f".format(java.util.Locale.GERMANY, note.gainCents / 100.0)} Euro mehr bei ${note.buyer}" else note.text
+    Text(text, modifier.semantics { contentDescription = spoken + if (note.sure) ", bestätigter Ankaufspreis" else ", nur Angebotspreise" },
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+}
+
+/** Section head of "Nach Ankäufer": buyer, number of books, sum, and whether the buyer's minimum value is reached. */
+@Composable
+internal fun BuyerGroupHeader(label: String, count: Int, sumCents: Int, minCents: Int?, source: String? = null, isbns: List<String> = emptyList(), shippingCents: Int = 0) {
+    var open by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val bulk = source?.let { de.buchradar.app.domain.ExternalLinks.bulkPage(it) }
+    val status = de.buchradar.app.ui.LocalStatusColors.current
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp).semantics(mergeDescendants = true) { heading() }) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            source?.let { Box(Modifier.size(width = 6.dp, height = 24.dp).background(de.buchradar.app.ui.BuyerColors.of(it), androidx.compose.foundation.shape.RoundedCornerShape(3.dp))) }
+            Text(label, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+        }
+        Text((if (sumCents > 0) "Plan: " else "") + (if (count == 1) "1 Buch" else "$count Bücher") + (if (sumCents > 0) " · ${formatEuro(sumCents.toLong())}" else "") +
+            (if (shippingCents > 0) ", abzüglich ${formatEuro(shippingCents.toLong())} Versand" else ""),
+            style = MaterialTheme.typography.bodyLarge)
+        if (shippingCents == 0) minCents?.let { min -> MinimumLine(min, sumCents) }
+        // Several ISBNs: open the page that takes a list (the list is on the clipboard), else only copy them.
+        if (isbns.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (bulk != null) TextButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Alle ${isbns.size} bei ${if (source!!.startsWith("wzm-")) "Werzahltmehr" else label} öffnen") }
+            TextButton(onClick = {
+                context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("ISBN", isbns.joinToString("\n")))
+                android.widget.Toast.makeText(context, "${isbns.size} ISBNs kopiert", android.widget.Toast.LENGTH_SHORT).show()
+            }, modifier = Modifier.heightIn(min = 48.dp)) { Text("ISBNs kopieren") }
+        }
+        if (open && bulk != null) ExternalLinkDialog(label, bulk, isbns.joinToString("\n")) { open = false }
+        HorizontalDivider(Modifier.padding(top = 6.dp))
+    }
 }

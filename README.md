@@ -20,7 +20,7 @@ exportieren; unterschiedliche Signaturen erlauben kein direktes Update.
 
 - ISBN-/Titelsuche über Open Library, Google Books und DNB; konkrete Open-Library-
   Ausgaben statt Kombination beliebiger ISBNs mit Werkdaten.
-- Barcode und lokale OCR mit Einzelbuch-, Regal- und experimentellem Covermodus.
+- Barcode und lokale OCR mit Automatik-, Einzelbuch- und Regalmodus.
 - Bildgestützte Trennung und separate OCR möglicher Buchrücken im Regal.
 - Regal-Funde lokal fortsetzen, korrigieren und für später zurückstellen;
   erkannte Texte und Treffer bleiben auch nach einem App-Neustart erhalten.
@@ -35,9 +35,8 @@ exportieren; unterschiedliche Signaturen erlauben kein direktes Update.
 ## Grenzen
 
 Dies ist weiterhin ein Prototyp. OCR, Szenenerkennung und Regalgruppierung sind
-heuristisch und müssen an echten Büchern überprüft werden. Der Cover-Test sucht
-Kandidaten über Text und vergleicht ihre Cover lokal; er ist keine globale visuelle
-Bildsuche. Ausgabe und ISBN vor einer Übernahme vergleichen.
+heuristisch und müssen an echten Büchern überprüft werden. Die Katalogsuche
+verwendet ISBN oder Suchtext. Ausgabe und ISBN vor einer Übernahme vergleichen.
 
 Die bisherige Momox-Anbindung verwendet einen nicht als öffentliche Schnittstelle
 zugesicherten App-Endpunkt. Ein stabiler autorisierter Zugang ist noch zu klären.
@@ -117,3 +116,14 @@ Bücher-Radar steht unter der GNU General Public License, Version 3
 (`GPL-3.0-only`). Der vollständige Lizenztext steht in [LICENSE](LICENSE).
 Bei Weitergabe veränderter Versionen muss der zugehörige Quellcode unter dieser
 Lizenz zugänglich sein. Private Änderungen müssen nicht veröffentlicht werden.
+
+Verwendete Bibliothek mit eigenem Lizenzhinweis: [OpenCV](https://opencv.org)
+(Apache License 2.0, GPL-3.0-kompatibel) für die Cover-Bestätigung (ORB-Merkmale
+und RANSAC-Homographie, nur auf dem Gerät).
+[Tesseract4Android](https://github.com/adaptech-cz/Tesseract4Android) mit Tesseract
+(Apache License 2.0) sowie die Sprachmodelle `deu`, `deu_latf` aus `tessdata_best` und
+`deu` aus `tessdata_fast` (Apache License 2.0) lesen beim Einzelbuch alte Schriften als
+Rückfallstufe; mitgeliefert werden dabei Leptonica, libpng und libjpeg-turbo unter ihren
+eigenen Lizenzen. Alle Lizenztexte liegen in der App (Einstellungen → Datenschutz →
+Lizenzen). Die Modelle werden beim Bauen mit fester Prüfsumme geladen und nicht im
+Repository gespeichert. Die App enthält nur arm64-v8a-Bibliotheken (64-Bit-Android-Handys).

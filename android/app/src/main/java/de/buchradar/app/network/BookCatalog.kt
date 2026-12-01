@@ -49,14 +49,15 @@ data class CatalogBook(
     val publicationYear: Int?,
     val isbn: String? = null,
     val coverUrl: String? = null,
-    val visualSimilarity: Int? = null,
     val textSimilarity: Int? = null,
     val shelfQuery: String? = null,
     val sources: Set<String> = emptySet(),
     val publisher: String? = null,
     val sourceId: String? = null,
     val fieldSources: Map<String, String> = emptyMap(),
-    val fieldValues: Map<String, List<CatalogFieldValue>> = emptyMap()
+    val fieldValues: Map<String, List<CatalogFieldValue>> = emptyMap(),
+    /** Set only by a cover confirmation of the photographed single book; never persisted as evidence. */
+    val coverConfirmed: Boolean = false
 ) {
     val conflictingFields: Set<String> get() = fieldValues.filterValues { it.size > 1 }.keys
     val candidateId: String get() = isbn?.let { "isbn:$it" } ?: sourceId
@@ -110,7 +111,7 @@ interface GoogleBooksApi {
     @GET("volumes")
     suspend fun search(@Query("q") query: String, @Query("maxResults") maxResults: Int = 5,
         // Optional own key for a private build; without it the shared anonymous quota applies.
-        @Query("key") key: String? = de.buchradar.app.BuildConfig.GOOGLE_BOOKS_API_KEY.ifBlank { null }): GoogleVolumesResponse
+        @Query("key") key: String? = de.buchradar.app.access.AccessKeys.get(de.buchradar.app.access.Access.GOOGLE_BOOKS).ifBlank { null }): GoogleVolumesResponse
 }
 
 interface DnbSruApi {
@@ -287,7 +288,6 @@ object BookCatalog {
                 publicationYear = records.firstNotNullOfOrNull { it.publicationYear },
                 isbn = BookIdentity.canonicalIsbn(preferred.isbn) ?: records.firstNotNullOfOrNull { BookIdentity.canonicalIsbn(it.isbn) },
                 coverUrl = records.firstNotNullOfOrNull { it.coverUrl?.takeIf(String::isNotBlank) },
-                visualSimilarity = records.firstNotNullOfOrNull { it.visualSimilarity },
                 textSimilarity = records.mapNotNull { it.textSimilarity }.maxOrNull(),
                 shelfQuery = preferred.shelfQuery ?: records.firstNotNullOfOrNull { it.shelfQuery },
                 sources = records.flatMap { it.sources }.toSet(),

@@ -1,5 +1,10 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package de.buchradar.app
 
+import de.buchradar.app.ui.ActionButtonHeight
+import de.buchradar.app.ui.ImportantButtonHeight
+import androidx.room.withTransaction
 import androidx.compose.ui.input.key.type
 
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -14,24 +19,27 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 import androidx.compose.foundation.verticalScroll
 
-import androidx.compose.ui.platform.LocalConfiguration
-
-import android.content.res.Configuration
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.ui.unit.Dp
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -39,6 +47,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -53,11 +62,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -69,9 +79,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -102,6 +110,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.toArgb
@@ -111,13 +120,25 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import de.buchradar.app.data.BookEntity
@@ -127,19 +148,22 @@ import de.buchradar.app.domain.BookIdentity
 import de.buchradar.app.domain.BookInputFormat
 import de.buchradar.app.domain.BookListQuery
 import de.buchradar.app.domain.catchingOperation
-import de.buchradar.app.network.BookCatalog
-import de.buchradar.app.network.CatalogAccess
-import de.buchradar.app.network.CoverImageMatcher
+import de.buchradar.app.domain.BookInput
+import de.buchradar.app.domain.SaleList
+import kotlinx.coroutines.delay
 import de.buchradar.app.scanner.BookScannerView
+import de.buchradar.app.scanner.ShelfScanCorrection
 import de.buchradar.app.scanner.ScannerMode
 import de.buchradar.app.ui.BuchRadarTheme
 import de.buchradar.app.ui.InfoBanner
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    @OptIn(ExperimentalMaterial3Api::class)
+    @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        de.buchradar.app.access.AccessKeys.init(applicationContext)
+        BooklookerRefresh.schedule(applicationContext)
         setContent {
             val context = LocalContext.current
             var themeMode by rememberSaveable {
@@ -163,20 +187,47 @@ class MainActivity : ComponentActivity() {
                 }
                 val database = remember(context) { BuchRadarDatabase.get(context) }
                 val dao = remember(database) { database.bookDao() }
+                LaunchedEffect(Unit) { catchingOperation { MomoxCheckCoordinator.resumeIfAccessArrived(context) } }
                 val books by dao.observeAll().collectAsState(initial = emptyList())
                 val soldBooks by dao.observeSold().collectAsState(initial = emptyList())
                 val pendingIsbns by dao.observePendingIsbns().collectAsState(initial = emptyList())
                 val pendingSet = remember(pendingIsbns) { pendingIsbns.toSet() }
+                val offerHistory by dao.observeOffers().collectAsState(initial = emptyList())
+                val offersByIsbn = remember(offerHistory) { offerHistory.groupBy { it.isbn } }
+                val booklookerRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER).collectAsState(initial = emptyList())
+                val booklookerByIsbn = remember(booklookerRows) { booklookerRows.associateBy { it.isbn } }
+                val kleinanzeigenRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_KLEINANZEIGEN).collectAsState(initial = emptyList())
+                val kleinanzeigenByKey = remember(kleinanzeigenRows) { kleinanzeigenRows.associate { it.isbn to de.buchradar.app.network.Kleinanzeigen.Summary.decode(it.detail) } }
+                val buyerRows by dao.observeLatestBuyers().collectAsState(initial = emptyList())
+                val buyersByIsbn = remember(buyerRows) {
+                    val now = System.currentTimeMillis()
+                    buyerRows.groupBy { it.isbn }.mapValues { (_, rows) ->
+                        val keep = de.buchradar.app.domain.BuyerMerge.keep(rows.map { de.buchradar.app.domain.BuyerMerge.Row(it.source, it.seenAt, it.source.startsWith("wzm-")) }, now)
+                        rows.filter { it.source in keep }
+                    }
+                }
+                val offerMarks by dao.observeOfferMarks().collectAsState(initial = emptyList())
+                val marksByIsbn = remember(offerMarks) {
+                    de.buchradar.app.domain.BookListQuery.ignoredMomox = offerMarks.filter { it.source == "momox" && it.mark == de.buchradar.app.data.OfferMark.IGNORE }.map { it.isbn }.toSet()
+                    offerMarks.groupBy { it.isbn }
+                }
                 val bookListState = rememberLazyListState()
-                val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+                var filterMenuOpen by remember { mutableStateOf(false) }
+                // While typing (field focused and keyboard shown), the navigation steps aside so the bottom
+                // search sits right above the keyboard; it returns as soon as the keyboard closes.
+                var searchFocused by remember { mutableStateOf(false) }
                 val session: BookSessionViewModel = viewModel()
                 val scope = session.viewModelScope
                 val uiScope = rememberCoroutineScope()
                 val snackbar = remember { SnackbarHostState() }
                 val keyboard = LocalSoftwareKeyboardController.current
 
-                var searchInput by session.searchInput
-                var singleSearchBusy by session.isSearching
+                val search = session.search
+                var searchInput by search.input
+                val inputAction = remember(searchInput) { BookInputFormat.classify(searchInput) }
+                val hasSearchInput = searchInput.isNotEmpty()
+                var lastListQuery by remember { mutableStateOf(searchInput) }
+                val singleSearchBusy = search.busy
                 val shelfState by session.shelfReview.state.collectAsState()
                 val shelfBusy by session.shelfReview.busy.collectAsState()
                 val shelfError by session.shelfReview.error.collectAsState()
@@ -185,15 +236,13 @@ class MainActivity : ComponentActivity() {
                 val isCheckingMomox = checkRun?.let { it.finishedAt == null && it.completed < it.total } == true
                 val momoxProgress = checkRun?.completed ?: 0
                 val momoxTotal = checkRun?.total ?: 0
-                var message by session.message
+                var message by search.message
                 var detailsBook by session.detailsBook
                 var manualEntry by session.manualEntry
                 var editingBook by session.editingBook
                 var deletingBook by session.deletingBook
                 var scannerOpen by session.scannerOpen
-                var coverFrame by session.coverFrame
-                var visualCoverTest by session.visualCoverTest
-                var coverCandidates by session.coverCandidates
+                val coverCandidates = search.candidates
                 var shelfReviewOpen by session.shelfReviewOpen
                 var discardShelfConfirm by remember { mutableStateOf(false) }
                 var shelfActionsOpen by remember { mutableStateOf(false) }
@@ -203,23 +252,16 @@ class MainActivity : ComponentActivity() {
                 var shelfEditQuery by session.shelfEditQuery
                 var shelfEditText by session.shelfEditText
                 var scannerStartMode by session.scannerStartMode
-                var momoxSummary by session.momoxSummary
-                var summaryExpanded by session.summaryExpanded
-                var dismissedSummaryRun by session.dismissedSummaryRun
                 var settingsOpen by session.settingsOpen
-                var showSoldBooks by session.showSoldBooks
+                var saleOpen by session.saleOpen
+                var showSoldBooks by search.showSold
                 var selectionMode by session.selectionMode
                 var selectedIsbns by session.selectedIsbns
-                var statusFilter by session.statusFilter
-                var sortMode by session.sortMode
+                var statusFilter by search.statusFilter
+                var sortMode by search.sortMode
                 var sortMenuOpen by session.sortMenuOpen
                 var momoxCheckDialogOpen by session.momoxCheckDialogOpen
                 var momoxCheckMode by session.momoxCheckMode
-                SideEffect {
-                    val controller = WindowInsetsControllerCompat(window, view)
-                    if (scannerOpen) controller.hide(WindowInsetsCompat.Type.systemBars())
-                    else controller.show(WindowInsetsCompat.Type.systemBars())
-                }
                 val cameraPermissionRequest = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()
                 ) { granted ->
@@ -233,6 +275,7 @@ class MainActivity : ComponentActivity() {
                 }
                 val openScanner: (ScannerMode) -> Unit = { mode ->
                     keyboard?.hide()
+                    search.leave()
                     scannerStartMode = mode
                     if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) scannerOpen = true
                     else cameraPermissionRequest.launch(Manifest.permission.CAMERA)
@@ -241,7 +284,7 @@ class MainActivity : ComponentActivity() {
                 // The snackbar host belongs to the list screen: while details or settings cover it, the
                 // undo waits instead of timing out unseen, and the 12 s start again once the list is back.
                 val pendingUndo = session.pendingUndo.value
-                val undoHostVisible = !settingsOpen && detailsBook == null
+                val undoHostVisible = !settingsOpen && !saleOpen && detailsBook == null
                 LaunchedEffect(pendingUndo, undoHostVisible) {
                     val undo = pendingUndo ?: return@LaunchedEffect
                     if (!undoHostVisible) return@LaunchedEffect
@@ -257,88 +300,23 @@ class MainActivity : ComponentActivity() {
                             val skipped = undo.deleted.count { book -> dao.insert(book) == -1L }
                             if (skipped > 0) message = if (skipped == 1) "Nicht wiederhergestellt: Diese ISBN ist inzwischen wieder in der Liste."
                                 else "$skipped Bücher nicht wiederhergestellt: Ihre ISBN ist inzwischen wieder in der Liste."
-                            if (undo.soldIds.isNotEmpty()) dao.updateSoldStatus(undo.soldIds, null)
+                            if (undo.sold.isNotEmpty()) dao.undoSales(undo.sold)
                         }
                         if (outcome.isFailure) message = "Rückgängig machen fehlgeschlagen."
                     }
                 }
-                val submitInput: (String, Bitmap?) -> Unit = { rawInput, frame ->
+                val submitInput: (BookInput) -> Unit = { action ->
                     keyboard?.hide()
-                    val isbn = BookInputFormat.parseIsbn(rawInput) ?: BookIdentity.unambiguousIsbn(rawInput)?.let(BookInputFormat::parseIsbn)
-                    if (isbn != null) {
-                        val compact = isbn.toCompactString()
-                        when {
-                            books.any { it.isbn == compact } -> {
-                                message = "Dieses Buch ist bereits in deiner Liste."
-                                session.scrollToBookId.value = books.first { it.isbn == compact }.id
-                                statusFilter = BookListQuery.FILTER_ALL
-                                searchInput = ""
-                            }
-                            soldBooks.any { it.isbn == compact } -> {
-                                message = "Dieses Buch liegt im Bereich „Verkauft“."
-                                showSoldBooks = true
-                            }
-                            else -> {
-                                showSoldBooks = false
-                                singleSearchBusy = true
-                                message = "Suche Titel und Buchdaten …"
-                                scope.launch {
-                                    val lookup = catchingOperation { CatalogAccess.report { BookCatalog.findByIsbn(compact) } }
-                                    val metadata = lookup.getOrNull()?.value
-                                    if (metadata != null && metadata.conflictingFields.any { it == "title" || it == "author" }) {
-                                        coverCandidates = listOf(metadata)
-                                        singleSearchBusy = false
-                                        message = "Die Quellen nennen unterschiedliche Titel oder Autoren zur ISBN. Bitte die Buchdaten vergleichen und den Treffer bestätigen."
-                                        return@launch
-                                    }
-                                    val newBook = BookEntity(isbn = compact, title = metadata?.title, author = metadata?.author, publicationYear = metadata?.publicationYear, coverUrl = metadata?.coverUrl, metadataSource = metadata?.sources?.joinToString())
-                                    val saved = catchingOperation { dao.insert(newBook) }
-                                    if (saved.isFailure) {
-                                        singleSearchBusy = false
-                                        message = "Buch konnte nicht gespeichert werden. Bitte erneut versuchen."
-                                        return@launch
-                                    }
-                                    searchInput = ""
-                                    statusFilter = BookListQuery.FILTER_ALL
-                                    sortMode = BookListQuery.SORT_RECENT
-                                    coverFrame = null
-                                    singleSearchBusy = false
-                                    message = when {
-                                        saved.getOrNull() == -1L -> "Dieses Buch ist bereits gespeichert."
-                                        lookup.isFailure -> "Katalog nicht erreichbar. ISBN gespeichert; Titel und Autor kannst du ergänzen."
-                                        metadata == null -> "ISBN gespeichert, aber im Katalog nicht gefunden. Titel und Autor kannst du ergänzen."
-                                        else -> listOfNotNull("Hinzugefügt: ${metadata.title}",
-                                            "Abweichende Katalogangaben – Ausgabe prüfen.".takeIf { metadata.conflictingFields.isNotEmpty() },
-                                            lookup.getOrNull()?.warnings?.joinToString(" ")?.takeIf(String::isNotBlank)
-                                        ).joinToString("\n")
-                                    }
-                                    if (saved.getOrNull() != -1L) session.scrollToBookId.value = newBook.id
-                                }
-                            }
-                        }
-                    } else if (rawInput.any(Char::isLetter)) {
-                        showSoldBooks = false
-                        singleSearchBusy = true
-                        message = "Suche Titel, Autor und Cover …"
-                        scope.launch {
-                            val result = catchingOperation {
-                                val report = CatalogAccess.report { BookCatalog.findByRecognizedText(rawInput) }
-                                val ranked = (frame ?: coverFrame)?.let { CoverImageMatcher.rank(context, it, report.value, visualOnly = visualCoverTest) } ?: report.value
-                                report.copy(value = ranked)
-                            }
-                            coverCandidates = result.getOrNull()?.value.orEmpty()
-                            message = when {
-                                result.isFailure -> "Buchkatalog nicht erreichbar. Bitte Internetverbindung prüfen."
-                                result.getOrNull()?.warnings?.isNotEmpty() == true -> result.getOrNull()?.warnings?.joinToString("\n")
-                                coverCandidates.isEmpty() -> "Keine passenden Treffer gefunden. Prüfe den Text oder erfasse das Buch manuell."
-                                else -> null
-                            }
-                            singleSearchBusy = false
-                        }
-                    } else {
-                        message = "Bitte eine gültige ISBN oder einen Buchtitel eingeben."
-                    }
+                    search.submit(action, books, soldBooks, insert = dao::insert)
                 }
+                val submitField: () -> Unit = {
+                    if (showSoldBooks) keyboard?.hide()
+                    else if (searchInput.isNotBlank() && !isSearching) submitInput(inputAction)
+                }
+                val searchKeyboardOptions = KeyboardOptions(
+                    imeAction = if (!showSoldBooks && inputAction is BookInput.AddIsbn) ImeAction.Done else ImeAction.Search
+                )
+                val searchKeyboardActions = KeyboardActions(onDone = { submitField() }, onSearch = { submitField() })
                 val runMomoxCheck: (List<BookEntity>) -> Unit = { snapshot ->
                     if (snapshot.isEmpty()) message = "Für diese Auswahl gibt es keine zu prüfenden Bücher."
                     else scope.launch {
@@ -353,13 +331,41 @@ class MainActivity : ComponentActivity() {
                             else "Zurückholen fehlgeschlagen. Bitte erneut versuchen."
                     }
                 }
-                val markSold: (List<String>) -> Unit = { ids ->
+                // Marks only books that are still active; from the sale screen all or nothing at the shown
+                // offers. The undo and the message name exactly the rows that changed.
+                // onDone: null = failed, false = offers changed (nothing written), true = written.
+                val markSoldChecked: (List<String>, Map<String, Int?>?, (Boolean?) -> Unit) -> Unit = { ids, expected, onDone ->
                     scope.launch {
-                        val marked = catchingOperation { dao.updateSoldStatus(ids, System.currentTimeMillis()) }
+                        val soldAt = System.currentTimeMillis()
+                        val marked = catchingOperation { dao.markSold(ids, soldAt, expected) }
+                        val changed = marked.getOrNull()
                         if (marked.isFailure) message = "Markieren fehlgeschlagen. Bitte erneut versuchen."
-                        else {
-                            val undo = PendingUndo(if (ids.size == 1) "Als verkauft markiert" else "${ids.size} Bücher als verkauft markiert", soldIds = ids)
-                            session.pendingUndo.value = session.pendingUndo.value?.plus(undo) ?: undo
+                        else if (changed != null) {
+                            if (changed.isNotEmpty()) {
+                                val undo = PendingUndo(if (changed.size == 1) "Als verkauft markiert" else "${changed.size} Bücher als verkauft markiert",
+                                    sold = changed.associateWith { soldAt })
+                                session.pendingUndo.value = session.pendingUndo.value?.plus(undo) ?: undo
+                            }
+                            val skipped = ids.distinct().size - changed.size
+                            if (skipped > 0) message = if (skipped == 1) "1 Buch war schon als verkauft markiert." else "$skipped Bücher waren schon als verkauft markiert."
+                        }
+                        onDone(if (marked.isFailure) null else changed != null)
+                    }
+                }
+                val markSold: (List<String>) -> Unit = { ids -> markSoldChecked(ids, null) {} }
+                var deletingSelection by remember { mutableStateOf<List<String>?>(null) }
+                // Several selected books at once; one undo brings all of them back.
+                val deleteBooks: (List<String>) -> Unit = { ids ->
+                    scope.launch {
+                        val db = BuchRadarDatabase.get(context)
+                        val deleted = catchingOperation { db.withTransaction { ids.mapNotNull { id -> dao.deleteBook(id) } } }
+                        val rows = deleted.getOrNull().orEmpty()
+                        when {
+                            deleted.isFailure -> message = "Entfernen fehlgeschlagen. Es wurde nichts verändert."
+                            rows.isNotEmpty() -> {
+                                val undo = PendingUndo(if (rows.size == 1) "1 Buch entfernt" else "${rows.size} Bücher entfernt", deleted = rows)
+                                session.pendingUndo.value = session.pendingUndo.value?.plus(undo) ?: undo
+                            }
                         }
                     }
                 }
@@ -379,10 +385,14 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                LaunchedEffect(checkRun) {
-                    checkRun?.let { run ->
-                        if (run.finishedAt != null && run.pausedReason == null && run.startedAt != dismissedSummaryRun) {
-                            momoxSummary = MomoxSummary(run.available, run.unavailable, run.failed, run.valueCents.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                val eligible = remember(books) { SaleList.eligibleForCheck(books) }
+                var checkTime by remember(eligible) { mutableStateOf(System.currentTimeMillis()) }
+                LaunchedEffect(eligible) {
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                        while (true) {
+                            checkTime = System.currentTimeMillis()
+                            val next = SaleList.nextRecheckAt(eligible, checkTime) ?: break
+                            delay((next - checkTime).coerceAtLeast(1L))
                         }
                     }
                 }
@@ -392,8 +402,8 @@ class MainActivity : ComponentActivity() {
                     session.shelfReview.append(spines)
                     message = null
                 }
-                val correctShelfGroup: (String, String, Bitmap?) -> Unit = { groupId, text, frame ->
-                    session.shelfReview.correct(groupId, text, frame)
+                val correctShelfGroup: (String, String) -> Unit = { groupId, text ->
+                    session.shelfReview.correct(groupId, text)
                     shelfCorrectionQuery = null
                     shelfEditQuery = null
                     message = null
@@ -405,9 +415,7 @@ class MainActivity : ComponentActivity() {
                     shelfEditQuery = null
                     shelfCorrectionQuery = null
                 }
-                val closeCandidates: () -> Unit = {
-                    coverCandidates = emptyList(); coverFrame = null; visualCoverTest = false
-                }
+                val closeCandidates = search::leave
                 val visibleBooks = remember(books, soldBooks, showSoldBooks, statusFilter, sortMode, searchInput) {
                     // Status chips exist only for active books; a filter chosen there must not hide sold books.
                     BookListQuery.apply(if (showSoldBooks) soldBooks else books, searchInput,
@@ -418,11 +426,24 @@ class MainActivity : ComponentActivity() {
                 val selectedVisibleIds = selectedIsbns.intersect(visibleIds)
                 val exitSelection: () -> Unit = { selectionMode = false; selectedIsbns = emptySet() }
                 BackHandler(enabled = selectionMode && !scannerOpen) { exitSelection() }
-                BackHandler(enabled = scannerOpen) { scannerOpen = false; shelfCorrectionQuery = null; if (shelfReviewOpen) session.shelfReview.resume() }
                 BackHandler(enabled = !scannerOpen && (shelfResults != null || coverCandidates.isNotEmpty())) { closeShelfReview(); closeCandidates() }
 
                 if (settingsOpen) {
                     SettingsScreen(themeMode, { themeMode = it }, { settingsOpen = false })
+                    return@BuchRadarTheme
+                }
+                if (saleOpen) {
+                    val draft = session.saleDraft
+                    SaleScreen(books, chosenIds = draft.value, onChosenChange = { draft.value = it },
+                        onClose = { saleOpen = false }, onRecheck = runMomoxCheck,
+                        onMarkSold = { expected, onResult ->
+                            val sent = draft.value
+                            markSoldChecked(expected.keys.toList(), expected) { outcome ->
+                                onResult(outcome)
+                                // Only the draft that was sent closes; a newer one opened meanwhile stays.
+                                if (outcome == true && draft.value === sent) saleOpen = false
+                            }
+                        })
                     return@BuchRadarTheme
                 }
                 detailsBook?.let { original ->
@@ -434,23 +455,14 @@ class MainActivity : ComponentActivity() {
                         onDelete = { detailsBook = null; deletingBook = it })
                     return@BuchRadarTheme
                 }
-                BookListScrollEffect(bookListState, session.scrollToBookId.value, listOf(LIST_HEADER_KEY) + visibleBooks.map { it.id },
+                BookListScrollEffect(bookListState, search.scrollToBookId.value?.let { "book:$it" }, listOfNotNull(LIST_HEADER_KEY, "static:message".takeIf { message != null }) + visibleBooks.map { "book:${it.id}" },
                     enabled = !scannerOpen && shelfResults == null && coverCandidates.isEmpty()) {
-                    session.scrollToBookId.value = null
+                    search.scrollToBookId.value = null
                 }
                 val onListScreen = !scannerOpen && shelfResults == null && coverCandidates.isEmpty()
 
                 Scaffold(
                     snackbarHost = { SnackbarHost(snackbar) },
-                    floatingActionButton = {
-                        // Collapses to the camera icon once the list scrolls and in landscape, so it covers less.
-                        if (onListScreen && !showSoldBooks && !selectionMode && searchInput.isBlank()) ExtendedFloatingActionButton(
-                            expanded = !landscape && bookListState.firstVisibleItemIndex == 0,
-                            onClick = { if (!isSearching) openScanner(ScannerMode.AUTOMATIC) },
-                            icon = { Icon(painterResource(R.drawable.ic_camera), contentDescription = "Buch oder Regal scannen") },
-                            text = { Text("Buch oder Regal scannen", style = MaterialTheme.typography.titleMedium) }
-                        )
-                    },
                     topBar = {
                         if (!scannerOpen) TopAppBar(
                             colors = TopAppBarDefaults.topAppBarColors(containerColor = if (selectionMode) colorScheme.secondaryContainer else colorScheme.surface),
@@ -490,35 +502,48 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 } else if (onListScreen) {
-                                    IconButton(onClick = { settingsOpen = true }) { Icon(Icons.Filled.Settings, contentDescription = "Einstellungen öffnen") }
+                                    IconButton(onClick = { search.leave(); settingsOpen = true }) { Icon(Icons.Filled.Settings, contentDescription = "Einstellungen öffnen") }
                                 }
                             }
                         )
                     },
                     bottomBar = {
                         if (onListScreen && selectionMode) Surface(color = colorScheme.surfaceContainer, shadowElevation = 8.dp, modifier = Modifier.navigationBarsPadding()) {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Button(onClick = {
                                     val ids = selectedVisibleIds.toList()
                                     exitSelection()
                                     if (showSoldBooks) restoreSold(ids) else markSold(ids)
-                                }, enabled = selectedVisibleIds.isNotEmpty(), modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                                }, enabled = selectedVisibleIds.isNotEmpty(), modifier = Modifier.fillMaxWidth().heightIn(min = ActionButtonHeight)) {
                                     Icon(painterResource(if (showSoldBooks) R.drawable.ic_books else R.drawable.ic_sold), contentDescription = null, modifier = Modifier.padding(end = 8.dp))
                                     Text(if (showSoldBooks) "Zurück in Meine Bücher (${selectedVisibleIds.size})" else "Als verkauft markieren (${selectedVisibleIds.size})")
                                 }
+                                // Secondary and quieter: removing is rarer than marking as sold.
+                                TextButton(onClick = { deletingSelection = selectedVisibleIds.toList() }, enabled = selectedVisibleIds.isNotEmpty(),
+                                    modifier = Modifier.heightIn(min = 40.dp)) {
+                                    Text("Entfernen (${selectedVisibleIds.size})", color = if (selectedVisibleIds.isNotEmpty()) colorScheme.error else colorScheme.onSurfaceVariant)
+                                }
                             }
-                        } else if (onListScreen) NavigationBar(containerColor = colorScheme.surfaceContainer) {
+                        } else if (onListScreen && !(searchFocused && WindowInsets.isImeVisible)) NavigationBar(containerColor = colorScheme.surfaceContainer) {
                             NavigationBarItem(
                                 selected = !showSoldBooks,
-                                onClick = { showSoldBooks = false; exitSelection() },
+                                onClick = { if (showSoldBooks) search.leave(); showSoldBooks = false; exitSelection() },
                                 icon = { Icon(painterResource(R.drawable.ic_books), contentDescription = null) },
-                                label = { Text("Bücher (${books.size})", style = MaterialTheme.typography.labelLarge) }
+                                label = { Text("Bücher", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            )
+                            NavigationBarItem(
+                                selected = false,
+                                enabled = !isSearching,
+                                onClick = { openScanner(ScannerMode.AUTOMATIC) },
+                                modifier = Modifier.semantics { role = Role.Button },
+                                icon = { Icon(painterResource(R.drawable.ic_camera), contentDescription = null) },
+                                label = { Text("Scannen", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                             )
                             NavigationBarItem(
                                 selected = showSoldBooks,
-                                onClick = { showSoldBooks = true; exitSelection() },
+                                onClick = { if (!showSoldBooks) search.leave(); showSoldBooks = true; exitSelection() },
                                 icon = { Icon(painterResource(R.drawable.ic_sold), contentDescription = null) },
-                                label = { Text("Verkauft (${soldBooks.size})", style = MaterialTheme.typography.labelLarge) }
+                                label = { Text("Verkauft", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                             )
                         }
                     }
@@ -526,42 +551,45 @@ class MainActivity : ComponentActivity() {
                     if (scannerOpen) {
                         BookScannerView(
                             initialMode = scannerStartMode,
+                            correction = shelfCorrectionQuery?.let { groupId ->
+                                ShelfScanCorrection(groupId) { target, text ->
+                                    scannerOpen = false
+                                    correctShelfGroup(target, text)
+                                }
+                            },
                             onBarcode = { rawValue ->
                                 AppLog.add(context, "Barcode erkannt (${rawValue.length} Zeichen)")
-                                val correctionTarget = shelfCorrectionQuery
-                                val parsed = BookInputFormat.parseIsbn(rawValue)
                                 scannerOpen = false
-                                if (correctionTarget != null) correctShelfGroup(correctionTarget, parsed?.toCompactString() ?: rawValue, null)
-                                else if (parsed == null) message = "Kein gültiger Buch-Barcode erkannt."
+                                val action = BookInputFormat.classify(rawValue)
+                                if (action !is BookInput.AddIsbn) message = "Kein gültiger Buch-Barcode erkannt."
                                 else {
                                     shelfReviewOpen = false
-                                    searchInput = parsed.toString()
-                                    submitInput(parsed.toString(), null)
+                                    searchInput = BookInputFormat.autoFormatIsbn(action.isbn)
+                                    submitInput(action)
                                 }
                             },
-                            onTextConfirmed = { text, frame, isVisualTest ->
-                                val isbn = BookIdentity.unambiguousIsbn(text)
-                                val correctionTarget = shelfCorrectionQuery
-                                AppLog.add(context, "OCR-Text übernommen (${text.length} Zeichen, ISBN=${isbn != null})")
+                            onTextConfirmed = { text, frame ->
+                                val action = BookInputFormat.classify(text)
+                                AppLog.add(context, "OCR-Text übernommen (${text.length} Zeichen)")
                                 scannerOpen = false
-                                if (correctionTarget != null) {
-                                    correctShelfGroup(correctionTarget, isbn ?: text, frame)
-                                } else {
-                                    shelfReviewOpen = false
-                                    searchInput = isbn?.let(BookInputFormat::autoFormatIsbn) ?: text
-                                    coverFrame = frame
-                                    visualCoverTest = isVisualTest
-                                    submitInput(searchInput, frame)
-                                }
+                                shelfReviewOpen = false
+                                searchInput = if (action is BookInput.AddIsbn) BookInputFormat.autoFormatIsbn(action.isbn) else text
+                                // The search owns the frame from here on and releases it on every path.
+                                search.submit(action, books, soldBooks, frame, dao::insert)
                             },
-                            onShelfConfirmed = { spines, image, warning ->
-                                AppLog.add(context, "Regal-OCR übernommen (${spines.size} Buchrücken)")
-                                shelfCorrectionQuery = null
+                            onOldScriptPhoto = { photo ->
+                                AppLog.add(context, "Foto für alte Schrift übernommen")
+                                scannerOpen = false
+                                shelfReviewOpen = false
                                 searchInput = ""
-                                coverFrame = null
+                                // The search owns the photo from here on and releases it on every path.
+                                search.readPhoto(photo)
+                            },
+                            onShelfConfirmed = { spines, warning ->
+                                AppLog.add(context, "Regal-OCR übernommen (${spines.size} Buchrücken)")
+                                searchInput = ""
                                 searchShelf(spines)
                                 message = warning
-                                image.recycle()
                             },
                             onClose = { scannerOpen = false; shelfCorrectionQuery = null; if (shelfReviewOpen) session.shelfReview.resume() }
                         )
@@ -579,10 +607,10 @@ class MainActivity : ComponentActivity() {
                                         style = MaterialTheme.typography.bodyLarge)
                                     if (isSearching) LinearProgressIndicator(Modifier.fillMaxWidth())
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Button(onClick = { session.shelfReview.pause(); shelfCorrectionQuery = null; openScanner(ScannerMode.SHELF) }, modifier = Modifier.weight(1f)) {
+                                        Button(onClick = { session.shelfReview.pause(); shelfCorrectionQuery = null; openScanner(ScannerMode.SHELF) }, modifier = Modifier.weight(1f).heightIn(min = ImportantButtonHeight)) {
                                             Icon(painterResource(R.drawable.ic_camera), null, Modifier.padding(end = 8.dp)); Text("Weitere scannen")
                                         }
-                                        OutlinedButton(onClick = closeShelfReview) { Text("Zur Liste") }
+                                        OutlinedButton(modifier = Modifier.heightIn(min = ActionButtonHeight), onClick = closeShelfReview) { Text("Zur Liste") }
                                     }
                                     if (postponedCount > 0) TextButton(onClick = { session.shelfReview.restorePostponed() }) { Text("Zurückgestellte Funde ($postponedCount) weiterbearbeiten") }
                                     if (groups.any { it.error != null }) TextButton(onClick = { session.shelfReview.retryFailures() }) {
@@ -650,10 +678,10 @@ class MainActivity : ComponentActivity() {
                                                 modifier = Modifier.fillMaxWidth(),
                                                 singleLine = true,
                                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                                keyboardActions = KeyboardActions(onSearch = { if (shelfEditText.isNotBlank()) correctShelfGroup(group.id, shelfEditText, null) })
+                                                keyboardActions = KeyboardActions(onSearch = { if (shelfEditText.isNotBlank()) correctShelfGroup(group.id, shelfEditText) })
                                             )
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                Button(onClick = { correctShelfGroup(group.id, shelfEditText, null) }, enabled = shelfEditText.isNotBlank(), modifier = Modifier.weight(1f)) { Text("Korrigiert suchen") }
+                                                Button(onClick = { correctShelfGroup(group.id, shelfEditText) }, enabled = shelfEditText.isNotBlank(), modifier = Modifier.weight(1f).heightIn(min = ActionButtonHeight)) { Text("Korrigiert suchen") }
                                                 TextButton(onClick = { shelfEditQuery = null }) { Text("Abbrechen") }
                                             }
                                         }
@@ -662,11 +690,11 @@ class MainActivity : ComponentActivity() {
                                                 session.shelfReview.pause()
                                                 shelfCorrectionQuery = group.id
                                                 openScanner(ScannerMode.SINGLE_BOOK)
-                                            }, modifier = Modifier.weight(1f)) { Icon(painterResource(R.drawable.ic_camera), null, Modifier.padding(end = 6.dp)); Text("Einzeln") }
+                                            }, modifier = Modifier.weight(1f).heightIn(min = ActionButtonHeight)) { Icon(painterResource(R.drawable.ic_camera), null, Modifier.padding(end = 6.dp)); Text("Einzeln") }
                                             OutlinedButton(onClick = {
                                                 shelfEditQuery = group.id
                                                 shelfEditText = group.query
-                                            }, modifier = Modifier.weight(1f)) { Icon(Icons.Filled.Edit, null, Modifier.padding(end = 6.dp)); Text("Text ändern") }
+                                            }, modifier = Modifier.weight(1f).heightIn(min = ActionButtonHeight)) { Icon(Icons.Filled.Edit, null, Modifier.padding(end = 6.dp)); Text("Text ändern") }
                                         }
                                         TextButton(onClick = {
                                             session.shelfReview.postpone(group.id)
@@ -680,15 +708,19 @@ class MainActivity : ComponentActivity() {
                         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = searchInput,
-                                onValueChange = { searchInput = it },
+                                onValueChange = { if (it.isEmpty()) search.leave(); searchInput = it },
                                 label = { Text("Suchtext bearbeiten") },
                                 modifier = Modifier.fillMaxWidth(),
                                 maxLines = 2,
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = { if (searchInput.isNotBlank() && !isSearching) { coverCandidates = emptyList(); submitInput(searchInput, coverFrame) } })
+                                keyboardOptions = searchKeyboardOptions,
+                                keyboardActions = searchKeyboardActions
                             )
-                            message?.let { InfoBanner(it, onDismiss = { message = null }) }
-                            Text(if (visualCoverTest) "Cover-Test: Kandidaten werden nur nach dem visuellen Cover-Abgleich sortiert. Der Suchtext liefert weiterhin die Kandidaten." else "ISBN und Ausgabe vergleichen. Coverwerte sind ein zusätzlicher Hinweis, keine sichere Identifikation.",
+                            message?.let { InfoBanner(it, onDismiss = { if (it == OLD_SCRIPT_PROGRESS) search.cancelOldScript() else message = null }) }
+                            // Manual old-script reading of the photographed single book, offered once per search.
+                            if (search.oldScriptAvailable && !isSearching)
+                                OutlinedButton(onClick = { search.readOldScriptNow() },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = ImportantButtonHeight)) { Text("Alte Schrift lesen") }
+                            Text("ISBN und Ausgabe vergleichen.",
                                 style = MaterialTheme.typography.bodyMedium, color = colorScheme.onSurfaceVariant)
                             LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 items(coverCandidates, key = { it.candidateId }) { candidate ->
@@ -701,8 +733,10 @@ class MainActivity : ComponentActivity() {
                                             showSoldBooks = false
                                             closeCandidates()
                                         } else if (!isActive) scope.launch {
+                                            val requestId = search.requestId
                                             val newBook = BookEntity(candidateIsbn, candidate.title, candidate.author, candidate.publicationYear, candidate.coverUrl, metadataSource = candidate.sources.joinToString())
                                             val saved = catchingOperation { dao.insert(newBook) }
+                                            if (requestId != search.requestId) return@launch
                                             if (saved.isFailure) {
                                                 message = "Buch konnte nicht gespeichert werden. Die Treffer bleiben erhalten."
                                                 return@launch
@@ -712,119 +746,112 @@ class MainActivity : ComponentActivity() {
                                             statusFilter = BookListQuery.FILTER_ALL
                                             sortMode = BookListQuery.SORT_RECENT
                                             message = if (saved.getOrNull() == -1L) "Dieses Buch ist bereits gespeichert." else "Hinzugefügt: ${candidate.title}"
-                                            if (saved.getOrNull() != -1L) session.scrollToBookId.value = newBook.id
+                                            if (saved.getOrNull() != -1L) search.scrollToBookId.value = newBook.id
                                         }
                                     }
                                 }
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { coverCandidates = emptyList(); submitInput(searchInput, coverFrame) }, enabled = searchInput.isNotBlank() && !isSearching, modifier = Modifier.weight(1f)) {
-                                    Icon(Icons.Filled.Search, null, Modifier.padding(end = 6.dp)); Text("Erneut suchen")
+                                OutlinedButton(onClick = { submitInput(inputAction) }, enabled = searchInput.isNotBlank() && !isSearching, modifier = Modifier.weight(1f).heightIn(min = ActionButtonHeight)) {
+                                    Icon(if (inputAction is BookInput.AddIsbn) Icons.Filled.Add else Icons.Filled.Search, null, Modifier.padding(end = 6.dp))
+                                    Text(if (inputAction is BookInput.AddIsbn) "ISBN hinzufügen" else "Erneut suchen")
                                 }
                                 TextButton(onClick = { closeCandidates(); searchInput = "" }, modifier = Modifier.weight(1f)) { Text("Zurück zur Eingabe") }
                             }
                         }
-                    } else Column(Modifier.fillMaxSize().padding(padding)) {
-                        // In landscape the fixed area may take at most 40 % of the height and scrolls itself.
-                        Column(Modifier.then(if (landscape) Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * .4f).dp).verticalScroll(rememberScrollState()) else Modifier)
-                            .padding(horizontal = 16.dp).padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (!selectionMode) OutlinedTextField(
-                                    value = searchInput,
-                                    onValueChange = { searchInput = it; coverFrame = null; visualCoverTest = false },
-                                    placeholder = { Text(if (showSoldBooks) "Verkaufte durchsuchen" else "ISBN oder Titel", maxLines = 1) },
-                                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                                    textStyle = MaterialTheme.typography.bodyLarge,
-                                    trailingIcon = if (searchInput.isNotEmpty()) {
-                                        { IconButton(onClick = { searchInput = ""; coverFrame = null; message = null }) { Icon(Icons.Filled.Clear, contentDescription = "Eingabe löschen") } }
-                                    } else null,
-                                    shape = RoundedCornerShape(28.dp),
-                                    // Enter on a hardware keyboard searches instead of adding a line break;
-                                    // the field stays multi-line to show recognised text.
-                                    modifier = Modifier.fillMaxWidth().onPreviewKeyEvent { event ->
-                                        if (event.key == Key.Enter || event.key == Key.NumPadEnter) {
-                                            if (event.type == KeyEventType.KeyUp) {
-                                                if (showSoldBooks) keyboard?.hide() else if (searchInput.isNotBlank()) submitInput(searchInput, coverFrame)
-                                            }
-                                            true
-                                        } else false
-                                    },
-                                    enabled = !isSearching,
-                                    maxLines = 3,
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                    keyboardActions = KeyboardActions(onSearch = { if (showSoldBooks) keyboard?.hide() else if (searchInput.isNotBlank()) submitInput(searchInput, coverFrame) })
-                                )
-                            if (!showSoldBooks && !selectionMode) {
-                                val inputIsIsbn = BookInputFormat.parseIsbn(searchInput) != null
-                                // With an empty field, scanning is the floating action button in thumb reach.
-                                if (searchInput.isNotBlank()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    run {
-                                        Button(onClick = { submitInput(searchInput, coverFrame) }, enabled = !isSearching, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) {
-                                            Icon(if (inputIsIsbn) Icons.Filled.Add else Icons.Filled.Search, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
-                                            Text(when { isSearching -> "Suche …"; inputIsIsbn -> "ISBN hinzufügen"; searchInput.any(Char::isLetter) -> "Im Katalog suchen"; else -> "ISBN hinzufügen" },
-                                                style = MaterialTheme.typography.titleMedium)
-                                        }
-                                        OutlinedButton(onClick = { openScanner(ScannerMode.AUTOMATIC) }, enabled = !isSearching, modifier = Modifier.heightIn(min = 52.dp)) {
-                                            Icon(painterResource(R.drawable.ic_camera), contentDescription = "Kamera öffnen")
-                                        }
-                                    }
-                                }
-                                if (searchInput.any(Char::isLetter) && !isSearching) TextButton(onClick = { manualEntry = BookEntity("", searchInput) }) {
-                                    Icon(Icons.Filled.Edit, null, Modifier.padding(end = 6.dp)); Text("Buch manuell erfassen")
-                                }
-                                if (shelfState.groups.isNotEmpty() || shelfError != null) Surface(
-                                    color = colorScheme.surfaceContainerHigh, contentColor = colorScheme.onSurface,
-                                    shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(Modifier.padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(painterResource(R.drawable.ic_shelf), contentDescription = null, tint = colorScheme.tertiary)
-                                        Text(if (shelfError != null) "Gespeicherte Regal-Funde" else "${shelfState.groups.size} Regal-Funde offen",
-                                            Modifier.weight(1f).padding(horizontal = 10.dp), style = MaterialTheme.typography.bodyLarge)
-                                        TextButton(enabled = !singleSearchBusy, onClick = { shelfReviewOpen = true; message = null; session.shelfReview.resume() }) {
-                                            Text(if (shelfError != null) "Laden" else "Fortsetzen", fontWeight = FontWeight.Bold)
-                                        }
-                                    }
-                                }
+                    } else ListPane(padding) { availableHeight, wideActions ->
+                        val searchHeight = availableHeight * .6f
+                        val pinCount = availableHeight - searchHeight >= (72 * LocalDensity.current.fontScale).dp
+                        LaunchedEffect(searchInput) {
+                            if (searchInput != lastListQuery) {
+                                lastListQuery = searchInput
+                                // Saving or finding an existing ISBN clears the field and scrolls to that book.
+                                if (hasSearchInput || search.scrollToBookId.value == null) bookListState.scrollToItem(0)
                             }
-                            message?.let { InfoBanner(it, onDismiss = { message = null }) }
                         }
                         LazyColumn(
                             state = bookListState,
                             modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            // Overview, Momox action and chips scroll away so long lists keep their space.
-                            item(key = LIST_HEADER_KEY) {
+                            if (hasSearchInput) {
+                                val count: @Composable () -> Unit = {
+                                    Box(Modifier.fillMaxWidth().background(colorScheme.surface).padding(vertical = 4.dp)) {
+                                        Text(BookListQuery.resultCountLabel(visibleBooks.size), style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
+                                if (pinCount) stickyHeader(key = LIST_HEADER_KEY) { count() }
+                                else item(key = LIST_HEADER_KEY) { count() }
+                            } else item(key = LIST_HEADER_KEY) {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (books.isNotEmpty() || showSoldBooks) ListOverview(if (showSoldBooks) "Verkaufte Bücher" else "Meine Bücher", totals, showValue = !showSoldBooks)
+                                    if (!showSoldBooks && !selectionMode && (shelfState.groups.isNotEmpty() || shelfError != null)) Surface(
+                                        color = colorScheme.surfaceContainerHigh, contentColor = colorScheme.onSurface,
+                                        shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(Modifier.padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(painterResource(R.drawable.ic_shelf), contentDescription = null, tint = colorScheme.tertiary)
+                                            Text(if (shelfError != null) "Gespeicherte Regal-Funde" else "${shelfState.groups.size} Regal-Funde offen",
+                                                Modifier.weight(1f).padding(horizontal = 10.dp), style = MaterialTheme.typography.bodyLarge)
+                                            TextButton(enabled = !singleSearchBusy, onClick = { shelfReviewOpen = true; message = null; session.shelfReview.resume() }) {
+                                                Text(if (shelfError != null) "Laden" else "Fortsetzen", fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                    if (books.isNotEmpty() || showSoldBooks) ListOverview(if (showSoldBooks) "Verkaufte Bücher" else "Meine Bücher", totals, showValue = !showSoldBooks,
+                                        onSell = if (!showSoldBooks && !selectionMode) ({ keyboard?.hide(); search.leave(); session.saleDraft.value = null; saleOpen = true }) else null)
                                     // Progress and controls follow the run, even if no active book is left.
-                                    if (!showSoldBooks && (books.isNotEmpty() || isCheckingMomox || momoxSummary != null)) {
+                                    if (!showSoldBooks && (books.isNotEmpty() || checkRun != null)) {
                                         if (isCheckingMomox) Card(colors = CardDefaults.cardColors(containerColor = colorScheme.secondaryContainer), modifier = Modifier.fillMaxWidth()) {
                                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                                 Text("Momox-Prüfung · $momoxProgress von $momoxTotal", style = MaterialTheme.typography.titleMedium)
                                                 LinearProgressIndicator(progress = { if (momoxTotal > 0) momoxProgress / momoxTotal.toFloat() else 0f }, modifier = Modifier.fillMaxWidth())
                                                 checkRun?.pausedReason?.let { Text(it, color = colorScheme.error) }
-                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                    if (checkRun?.pausedReason != null) OutlinedButton(onClick = { scope.launch { catchingOperation { MomoxCheckCoordinator.resume(context) } } }) { Text("Erneut versuchen") }
+                                                // Wraps at large fonts instead of breaking "Prüfung beenden" mid-word.
+                                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    if (checkRun?.pausedReason != null) OutlinedButton(modifier = Modifier.heightIn(min = ActionButtonHeight), onClick = { scope.launch { catchingOperation { MomoxCheckCoordinator.resume(context) } } }) { Text("Erneut versuchen") }
                                                     TextButton(onClick = { scope.launch { catchingOperation { MomoxCheckCoordinator.cancel(context) } } }) { Text("Prüfung beenden") }
                                                 }
                                             }
-                                        } else if (!selectionMode) MomoxActionRow(
-                                            summary = momoxSummary,
-                                            expanded = summaryExpanded,
-                                            canCheck = books.isNotEmpty(),
-                                            onToggle = { summaryExpanded = !summaryExpanded },
-                                            onDismiss = { momoxSummary = null; dismissedSummaryRun = checkRun?.startedAt },
-                                            onCheck = { momoxCheckDialogOpen = true }
-                                        )
+                                        } else if (!selectionMode) {
+                                            val lastListCheck = checkRun?.finishedAt?.takeIf { checkRun?.pausedReason == null } ?: books.mapNotNull { it.lastCheckedAt }.maxOrNull()
+                                            MomoxActionRow(
+                                                lastCheckedAt = lastListCheck,
+                                                checkDue = eligible.any { SaleList.needsRecheck(it, checkTime) },
+                                                errors = totals.errorCount,
+                                                canCheck = eligible.isNotEmpty(),
+                                                onShowErrors = { statusFilter = BookListQuery.FILTER_ERROR },
+                                                onCheck = { momoxCheckDialogOpen = true }
+                                            )
+                                        }
                                     }
-                                    if (!selectionMode && (if (showSoldBooks) soldBooks else books).isNotEmpty()) Row(
-                                        Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically
+                                    // Filter and sorting as two choice buttons on one line (wrapping only at large fonts);
+                                    // the chips took two rows and made the header restless.
+                                    if (!selectionMode && (if (showSoldBooks) soldBooks else books).isNotEmpty()) FlowRow(
+                                        Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
+                                        if (!showSoldBooks) Box {
+                                            val current = BookListQuery.filters.firstOrNull { it.first == statusFilter } ?: BookListQuery.filters.first()
+                                            OutlinedButton(onClick = { filterMenuOpen = true }, modifier = Modifier.heightIn(min = ActionButtonHeight),
+                                                contentPadding = PaddingValues(start = 14.dp, end = 8.dp)) {
+                                                Icon(painterResource(R.drawable.ic_filter), contentDescription = null, modifier = Modifier.size(18.dp).padding(end = 2.dp))
+                                                Text("${current.second} ${books.count { BookListQuery.matchesStatus(it, current.first) }}", maxLines = 1)
+                                                Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+                                            }
+                                            DropdownMenu(expanded = filterMenuOpen, onDismissRequest = { filterMenuOpen = false }) {
+                                                BookListQuery.filters.forEach { (key, label) ->
+                                                    val count = books.count { BookListQuery.matchesStatus(it, key) }
+                                                    if (key == BookListQuery.FILTER_ALL || count > 0 || statusFilter == key) DropdownMenuItem(
+                                                        text = { Text("$label $count") }, onClick = { statusFilter = key; filterMenuOpen = false },
+                                                        trailingIcon = if (key == statusFilter) { { Icon(Icons.Filled.Check, contentDescription = "Ausgewählt") } } else null)
+                                                }
+                                            }
+                                        }
                                         Box {
-                                            IconButton(onClick = { sortMenuOpen = true }) {
-                                                Icon(painterResource(R.drawable.ic_sort), contentDescription = "Sortierung: ${BookListQuery.sortLabel(sortMode)}",
-                                                    tint = if (sortMode != BookListQuery.SORT_RECENT) colorScheme.primary else colorScheme.onSurfaceVariant)
+                                            TextButton(onClick = { sortMenuOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                                Icon(painterResource(R.drawable.ic_sort), contentDescription = null, modifier = Modifier.size(18.dp).padding(end = 2.dp))
+                                                Text(BookListQuery.sortLabel(sortMode), maxLines = 1)
+                                                Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
                                             }
                                             DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
                                                 BookListQuery.sorts.forEach { (key, label) ->
@@ -833,26 +860,20 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             }
                                         }
-                                        if (showSoldBooks) Text(BookListQuery.sortLabel(sortMode), style = MaterialTheme.typography.labelLarge, color = colorScheme.onSurfaceVariant)
-                                        else Row(
-                                            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            // Counts on the chips; empty filters are hidden unless selected.
-                                            BookListQuery.filters.forEach { (key, label) ->
-                                                val count = books.count { BookListQuery.matchesStatus(it, key) }
-                                                if (key == BookListQuery.FILTER_ALL || count > 0 || statusFilter == key) FilterChip(
-                                                    selected = statusFilter == key, onClick = { statusFilter = key },
-                                                    label = { Text("$label $count") },
-                                                    leadingIcon = if (statusFilter == key) { { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp)) } } else null)
-                                            }
-                                        }
                                     }
                                 }
                             }
+                            message?.let { notice ->
+                                item(key = "static:message") { InfoBanner(notice, compact = true, onDismiss = { if (notice == OLD_SCRIPT_PROGRESS) search.cancelOldScript() else message = null }) }
+                            }
                             if (visibleBooks.isEmpty()) item(key = "static:empty") {
                                 val noBooksYet = if (showSoldBooks) soldBooks.isEmpty() else books.isEmpty()
-                                EmptyState(
+                                val resetAction = if (!noBooksYet && (statusFilter != BookListQuery.FILTER_ALL || hasSearchInput)) {
+                                    "Suche und Filter zurücksetzen" to { search.leave(); statusFilter = BookListQuery.FILTER_ALL; searchInput = "" }
+                                } else null
+                                if (hasSearchInput) {
+                                    resetAction?.let { (label, reset) -> TextButton(onClick = reset) { Text(label) } }
+                                } else EmptyState(
                                     title = when {
                                         showSoldBooks && noBooksYet -> "Noch nichts verkauft"
                                         noBooksYet -> "Noch keine Bücher"
@@ -860,16 +881,60 @@ class MainActivity : ComponentActivity() {
                                     },
                                     text = when {
                                         showSoldBooks && noBooksYet -> "Halte ein Buch in „Meine Bücher“ gedrückt, um es als verkauft zu markieren."
-                                        noBooksYet -> "Scanne den Barcode auf der Rückseite, ein Titelblatt oder ein ganzes Regal. Du kannst ISBN oder Titel auch oben eintippen. Danach fragt „Momox prüfen“ die Ankaufpreise ab."
+                                        noBooksYet -> "Tippe unten auf „Scannen“ oder gib unten eine ISBN oder einen Titel ein."
                                         else -> "Kein Buch entspricht der Suche oder dem Filter."
                                     },
-                                    action = when {
-                                        !noBooksYet && (statusFilter != BookListQuery.FILTER_ALL || searchInput.isNotBlank()) -> "Suche und Filter zurücksetzen" to { statusFilter = BookListQuery.FILTER_ALL; searchInput = "" }
-                                        else -> null
-                                    }
+                                    action = resetAction
                                 )
                             } else {
-                                items(visibleBooks, key = { "book:${it.id}" }) { book ->
+                                // Best confirmed buyer per book (Momox or another), ignoring ignored and unconfirmed unusual offers.
+                                fun bestBuyerOf(book: BookEntity): de.buchradar.app.domain.BuyerGroups.Best? {
+                                    if (book.isbn.isBlank()) return null
+                                    val momox = de.buchradar.app.domain.BookListQuery.offeredCents(book)
+                                    val freshLimit = de.buchradar.app.domain.Staleness.limitMillis(BooklookerRefresh.intervalMillis(context))
+                                    val bought = buyersByIsbn[book.isbn].orEmpty().filter { it.status == "BUYS" && it.priceCents != null && System.currentTimeMillis() - it.seenAt <= freshLimit }
+                                    val marks = marksByIsbn[book.isbn].orEmpty()
+                                    val checked = de.buchradar.app.domain.OfferCheck.statuses(
+                                        listOf(de.buchradar.app.domain.OfferCheck.Offer("momox", momox)) + bought.map { de.buchradar.app.domain.OfferCheck.Offer(it.source, it.priceCents) },
+                                        marks.filter { it.mark == de.buchradar.app.data.OfferMark.IGNORE }.map { it.source }.toSet(),
+                                        marks.filter { it.mark == de.buchradar.app.data.OfferMark.CONFIRM }.associate { it.source to it.priceCents },
+                                        booklookerByIsbn[book.isbn]?.takeIf { (it.offers ?: 0) > 0 }?.priceCents)
+                                    val momoxFresh = book.lastCheckedAt != null && System.currentTimeMillis() - book.lastCheckedAt <= freshLimit
+                                    val candidates = listOfNotNull(momox?.takeIf { momoxFresh }?.let { de.buchradar.app.domain.BuyerGroups.Best("momox", "Momox", it) }) +
+                                        bought.filter { checked[it.source] == de.buchradar.app.domain.OfferCheck.Status.OK }
+                                            .map { de.buchradar.app.domain.BuyerGroups.Best(it.source, it.buyer ?: de.buchradar.app.network.Buyers.label(it.source), it.priceCents!!) }
+                                    return candidates.maxByOrNull { it.cents }
+                                }
+                                // Sales plan over all active books (not only the visible ones).
+                                val planLabels = mutableMapOf("momox" to "Momox")
+                                val plan = run {
+                                    val offers = books.filter { it.soldAt == null && it.isbn.isNotBlank() }.associate { book ->
+                                        val freshLimit = de.buchradar.app.domain.Staleness.limitMillis(BooklookerRefresh.intervalMillis(context))
+                                        val momox = de.buchradar.app.domain.BookListQuery.offeredCents(book)?.takeIf { book.lastCheckedAt != null && System.currentTimeMillis() - book.lastCheckedAt <= freshLimit }
+                                        val bought = buyersByIsbn[book.isbn].orEmpty().filter { it.status == "BUYS" && it.priceCents != null && System.currentTimeMillis() - it.seenAt <= freshLimit }
+                                        val marks = marksByIsbn[book.isbn].orEmpty()
+                                        val checked = de.buchradar.app.domain.OfferCheck.statuses(
+                                            listOf(de.buchradar.app.domain.OfferCheck.Offer("momox", momox)) + bought.map { de.buchradar.app.domain.OfferCheck.Offer(it.source, it.priceCents) },
+                                            marks.filter { it.mark == de.buchradar.app.data.OfferMark.IGNORE }.map { it.source }.toSet(),
+                                            marks.filter { it.mark == de.buchradar.app.data.OfferMark.CONFIRM }.associate { it.source to it.priceCents },
+                                            booklookerByIsbn[book.isbn]?.takeIf { (it.offers ?: 0) > 0 }?.priceCents)
+                                        val map = mutableMapOf<String, Int>()
+                                        if (momox != null && checked["momox"] == de.buchradar.app.domain.OfferCheck.Status.OK) map["momox"] = momox
+                                        bought.filter { checked[it.source] == de.buchradar.app.domain.OfferCheck.Status.OK }.forEach {
+                                            map[it.source] = it.priceCents!!; planLabels[it.source] = it.buyer ?: de.buchradar.app.network.Buyers.label(it.source)
+                                        }
+                                        book.id to map
+                                    }.filterValues { it.isNotEmpty() }
+                                    val read = offers.values.flatMap { it.keys }.distinct().mapNotNull { src -> BooklookerRefresh.minCents(context, src)?.let { src to it } }.toMap()
+                                    val minimums = offers.values.flatMap { it.keys }.distinct().mapNotNull { src -> de.buchradar.app.domain.SalesPlan.minimumOf(src, read)?.let { src to it } }.toMap()
+                                    val shipping = offers.values.flatMap { it.keys }.distinct().filter { it !in read }
+                                        .mapNotNull { src -> de.buchradar.app.domain.SalesPlan.shippingOf(src)?.let { src to it } }.toMap()
+                                    de.buchradar.app.domain.SalesPlan.plan(offers, minimums.filterKeys { it !in shipping }, shipping)
+                                }
+                                de.buchradar.app.domain.SalesPlan.current = plan
+                                de.buchradar.app.domain.SalesPlan.labels = planLabels
+                                @Composable
+                                fun card(book: BookEntity, buyerPrice: Pair<String, Int>? = null) {
                                     BookCard(
                                         book = book,
                                         selectionMode = selectionMode,
@@ -879,17 +944,149 @@ class MainActivity : ComponentActivity() {
                                         onSelect = {
                                             selectedIsbns = if (book.id in selectedIsbns) selectedIsbns - book.id else selectedIsbns + book.id
                                         },
-                                        onLongSelect = { keyboard?.hide(); selectionMode = true; selectedIsbns = selectedIsbns + book.id },
+                                        onLongSelect = { search.leave(); keyboard?.hide(); selectionMode = true; selectedIsbns = selectedIsbns + book.id },
                                         onRestore = { restoreSold(listOf(book.id)) },
-                                        onOpen = { detailsBook = book },
-                                        onEdit = { editingBook = book },
-                                        onDelete = { deletingBook = book },
+                                        onOpen = { search.leave(); detailsBook = book },
+                                        onEdit = { search.leave(); editingBook = book },
+                                        onDelete = { search.leave(); deletingBook = book },
                                         onMomoxCheck = { runMomoxCheck(listOf(book)) },
-                                        onMarkSold = { markSold(listOf(book.id)) }
+                                        onMarkSold = { markSold(listOf(book.id)) },
+                                        buyerPrice = buyerPrice,
+                                        // The star refers to Momox' own history; it is left out when another confirmed buyer pays more.
+                                        best = offersByIsbn[book.isbn]?.let { de.buchradar.app.domain.BestPrice.of(it, de.buchradar.app.domain.BookListQuery.offeredCents(book)) }
+                                            ?.takeIf { status -> !status.atBest || bestBuyerOf(book)?.source.let { it == null || it == "momox" } },
+                                        elsewhere = if (book.isbn.isBlank()) {
+                                            // Without ISBN only marketplace matches by title and author: never certain.
+                                            (booklookerByIsbn[de.buchradar.app.network.Booklooker.bookKey(book.id)]?.takeIf { (it.offers ?: 0) > 0 && System.currentTimeMillis() - it.seenAt <= 3 * 86_400_000L }
+                                                ?: kleinanzeigenRows.firstOrNull { it.isbn == de.buchradar.app.network.Booklooker.bookKey(book.id) && (it.offers ?: 0) > 0 })
+                                                ?.let { de.buchradar.app.domain.Elsewhere.Note(de.buchradar.app.domain.Elsewhere.MAYBE_SELLABLE, null, sure = false) }
+                                        } else run {
+                                            val now = System.currentTimeMillis()
+                                            val momox = de.buchradar.app.domain.BookListQuery.offeredCents(book)
+                                            val bought = buyersByIsbn[book.isbn].orEmpty().filter { it.status == "BUYS" && it.priceCents != null }
+                                            val marks = marksByIsbn[book.isbn].orEmpty()
+                                            val checked = de.buchradar.app.domain.OfferCheck.statuses(
+                                                listOf(de.buchradar.app.domain.OfferCheck.Offer("momox", momox)) + bought.map { de.buchradar.app.domain.OfferCheck.Offer(it.source, it.priceCents) },
+                                                marks.filter { it.mark == de.buchradar.app.data.OfferMark.IGNORE }.map { it.source }.toSet(),
+                                                marks.filter { it.mark == de.buchradar.app.data.OfferMark.CONFIRM }.associate { it.source to it.priceCents },
+                                                booklookerByIsbn[book.isbn]?.takeIf { (it.offers ?: 0) > 0 }?.priceCents)
+                                            val planned = plan.assignments[book.id]?.buyer
+                                            de.buchradar.app.domain.Elsewhere.note(momox, book.lastCheckedAt,
+                                                bought.filter { checked[it.source] == de.buchradar.app.domain.OfferCheck.Status.OK && (planned == null || it.source == planned) }
+                                                    .map { de.buchradar.app.domain.Elsewhere.BuyBack(it.buyer ?: de.buchradar.app.network.Buyers.label(it.source), it.priceCents!!, it.seenAt) },
+                                                // Marketplace hints are measured against the best confirmed buy-back offer, not only Momox.
+                                                run {
+                                                    val reference = listOfNotNull(momox, plan.assignments[book.id]?.cents).maxOrNull()
+                                                    booklookerByIsbn[book.isbn]?.let { de.buchradar.app.network.Booklooker.clearlyAbove(it.seenAt, it.offers, it.priceCents, reference, now,
+                                                        de.buchradar.app.domain.Staleness.limitMillis(BooklookerRefresh.intervalMillis(context))) } == true ||
+                                                        de.buchradar.app.network.Kleinanzeigen.clearlyAbove(kleinanzeigenByKey[book.isbn], reference)
+                                                },
+                                                now)
+                                        }
+                                    )
+                                }
+                                if (sortMode == BookListQuery.SORT_BUYER && !showSoldBooks) {
+                                    val groups = de.buchradar.app.domain.BuyerGroups.of(visibleBooks, { book ->
+                                        plan.assignments[book.id]?.let { a -> de.buchradar.app.domain.BuyerGroups.Best(a.buyer, planLabels[a.buyer] ?: a.buyer, a.cents) }
+                                    }) { book ->
+                                        (booklookerByIsbn[book.isbn.ifBlank { de.buchradar.app.network.Booklooker.bookKey(book.id) }]?.offers ?: 0) > 0
+                                    }
+                                    groups.forEach { group ->
+                                        item(key = "group:${group.key}") { BuyerGroupHeader(group.label, group.items.size, group.sumCents,
+                                            if (group.key.startsWith("__")) null else plan.totals.firstOrNull { it.buyer == group.key }?.minCents,
+                                            shippingCents = plan.totals.firstOrNull { it.buyer == group.key }?.shippingCents ?: 0,
+                                            source = group.key.takeIf { !it.startsWith("__") }, isbns = group.items.mapNotNull { it.isbn.takeIf(String::isNotBlank) }) }
+                                        items(group.items, key = { "book:${it.id}" }) { book ->
+                                            card(book, plan.assignments[book.id]?.takeIf { it.buyer != "momox" }?.let { (planLabels[it.buyer] ?: it.buyer) to it.cents })
+                                        }
+                                    }
+                                } else items(visibleBooks, key = { "book:${it.id}" }) { book -> card(book) }
+                            }
+                        }
+                        Column(Modifier.fillMaxWidth().heightIn(max = searchHeight).verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (!selectionMode) {
+                                // 48 dp instead of the 56 dp OutlinedTextField: same look, less vertical padding.
+                                val searchInteraction = remember { MutableInteractionSource() }
+                                val searchColors = OutlinedTextFieldDefaults.colors()
+                                BasicTextField(
+                                    value = searchInput,
+                                    onValueChange = { if (singleSearchBusy || it.isEmpty()) search.leave(); searchInput = it },
+                                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = if (shelfBusy) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f) else MaterialTheme.colorScheme.onSurface),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    interactionSource = searchInteraction,
+                                    // Enter on a hardware keyboard searches instead of adding a line break;
+                                    // the field stays multi-line to show recognised text.
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).onFocusChanged { searchFocused = it.isFocused }.onPreviewKeyEvent { event ->
+                                        if (event.key == Key.Enter || event.key == Key.NumPadEnter) {
+                                            if (event.type == KeyEventType.KeyUp) submitField()
+                                            true
+                                        } else false
+                                    },
+                                    enabled = !shelfBusy,
+                                    maxLines = 3,
+                                    keyboardOptions = searchKeyboardOptions,
+                                    keyboardActions = searchKeyboardActions
+                                ) { innerTextField ->
+                                    OutlinedTextFieldDefaults.DecorationBox(
+                                        value = searchInput,
+                                        innerTextField = innerTextField,
+                                        enabled = !shelfBusy,
+                                        singleLine = false,
+                                        visualTransformation = VisualTransformation.None,
+                                        interactionSource = searchInteraction,
+                                        placeholder = { Text(if (showSoldBooks) "Verkaufte durchsuchen" else "ISBN oder Titel", maxLines = 1) },
+                                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                                        trailingIcon = if (searchInput.isNotEmpty()) {
+                                            { IconButton(onClick = { search.leave(); searchInput = ""; message = null }) { Icon(Icons.Filled.Clear, contentDescription = "Eingabe löschen") } }
+                                        } else null,
+                                        colors = searchColors,
+                                        contentPadding = OutlinedTextFieldDefaults.contentPadding(top = 12.dp, bottom = 12.dp),
+                                        container = {
+                                            OutlinedTextFieldDefaults.Container(enabled = !shelfBusy, isError = false, interactionSource = searchInteraction,
+                                                colors = searchColors, shape = RoundedCornerShape(24.dp))
+                                        }
                                     )
                                 }
                             }
+                            if (hasSearchInput && !showSoldBooks && !selectionMode) {
+                                val catalogSearch = inputAction is BookInput.SearchTitle
+                                val oneRow = LocalDensity.current.fontScale < 1.15f && wideActions
+                                val primary: @Composable (Modifier) -> Unit = { mod ->
+                                    Button(
+                                        onClick = { submitInput(inputAction) },
+                                        enabled = !isSearching && searchInput.isNotBlank(),
+                                        modifier = mod.heightIn(min = ImportantButtonHeight),
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                                    ) {
+                                        Icon(if (catalogSearch) Icons.Filled.Search else Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+                                        Text(when { isSearching -> "Suche …"; catalogSearch -> "Im Katalog suchen"; else -> "ISBN hinzufügen" },
+                                            modifier = Modifier.padding(start = 8.dp))
+                                    }
+                                }
+                                val camera: @Composable () -> Unit = {
+                                    OutlinedButton(onClick = { openScanner(ScannerMode.AUTOMATIC) }, enabled = !isSearching,
+                                        modifier = Modifier.heightIn(min = ImportantButtonHeight), contentPadding = PaddingValues(horizontal = 14.dp)) {
+                                        Icon(painterResource(R.drawable.ic_camera), contentDescription = "Kamera öffnen")
+                                    }
+                                }
+                                val manual: @Composable (Modifier) -> Unit = { mod ->
+                                    OutlinedButton(onClick = { manualEntry = BookEntity("", searchInput) }, enabled = !isSearching,
+                                        modifier = mod.semantics { contentDescription = "Buch von Hand eintragen" }.heightIn(min = ImportantButtonHeight),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+                                        Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(20.dp))
+                                        Text("Von Hand", modifier = Modifier.padding(start = 6.dp))
+                                    }
+                                }
+                                if (catalogSearch && !oneRow) primary(Modifier.fillMaxWidth())
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (!catalogSearch || oneRow) primary(Modifier.weight(1f))
+                                    if (catalogSearch) manual(if (oneRow) Modifier else Modifier.weight(1f))
+                                    camera()
+                                }
+                            }
                         }
+
                     }
                 }
 
@@ -898,11 +1095,10 @@ class MainActivity : ComponentActivity() {
                     title = { Text("Momox-Preise prüfen") },
                     text = { Column {
                         Text("Welche Bücher sollen nacheinander geprüft werden?")
-                        val now = System.currentTimeMillis()
                         listOf(
-                            Triple("new", "Nur neue / ungeprüfte", books.count { it.isbn.isNotBlank() && it.lastCheckedAt == null }),
-                            Triple("stale", "Fällige und fehlgeschlagene", books.count { it.isbn.isNotBlank() && (it.lastCheckedAt == null || now - it.lastCheckedAt >= 24L * 60 * 60 * 1000 || it.lastAttemptStatus == "ERROR") }),
-                            Triple("all", "Alle Bücher", books.count { it.isbn.isNotBlank() })
+                            Triple("new", "Nur neue / ungeprüfte", eligible.count { it.lastCheckedAt == null }),
+                            Triple("stale", "Fällige und fehlgeschlagene", eligible.count { SaleList.needsRecheck(it, checkTime) }),
+                            Triple("all", "Alle Bücher", eligible.size)
                         ).forEach { (key, label, count) ->
                             Row(Modifier.fillMaxWidth().selectable(selected = momoxCheckMode == key, role = Role.RadioButton, onClick = { momoxCheckMode = key }).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                                 RadioButton(selected = momoxCheckMode == key, onClick = null)
@@ -910,19 +1106,26 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     } },
-                    confirmButton = { FilledTonalButton(onClick = {
+                    confirmButton = { FilledTonalButton(modifier = Modifier.heightIn(min = ImportantButtonHeight), onClick = {
                         val now = System.currentTimeMillis()
                         val snapshot = when (momoxCheckMode) {
-                            "new" -> books.filter { it.lastCheckedAt == null }
-                            "stale" -> books.filter { it.lastCheckedAt == null || now - it.lastCheckedAt >= 24L * 60 * 60 * 1000 || it.lastAttemptStatus == "ERROR" }
-                            else -> books
-                        }.filter { it.isbn.isNotBlank() }
+                            "new" -> eligible.filter { it.lastCheckedAt == null }
+                            "stale" -> eligible.filter { SaleList.needsRecheck(it, now) }
+                            else -> eligible
+                        }
                         momoxCheckDialogOpen = false
                         runMomoxCheck(snapshot)
                     }) { Text("Prüfung starten") } },
                     dismissButton = { TextButton(onClick = { momoxCheckDialogOpen = false }) { Text("Abbrechen") } }
                 )
 
+                deletingSelection?.let { ids ->
+                    AlertDialog(onDismissRequest = { deletingSelection = null },
+                        title = { Text(if (ids.size == 1) "1 Buch entfernen?" else "${ids.size} Bücher entfernen?") },
+                        text = { Text("Die Bücher verschwinden aus der Liste. Direkt danach lässt sich das rückgängig machen.") },
+                        confirmButton = { TextButton(onClick = { deletingSelection = null; exitSelection(); deleteBooks(ids) }) { Text("Entfernen", color = colorScheme.error) } },
+                        dismissButton = { TextButton(onClick = { deletingSelection = null }) { Text("Abbrechen") } })
+                }
                 deletingBook?.let { book ->
                     AlertDialog(
                         onDismissRequest = { deletingBook = null },
@@ -939,7 +1142,7 @@ class MainActivity : ComponentActivity() {
                     confirmButton = { TextButton(onClick = { session.shelfReview.discardAll(); discardShelfConfirm = false }) { Text("Verwerfen", color = colorScheme.error) } },
                     dismissButton = { TextButton(onClick = { discardShelfConfirm = false }) { Text("Abbrechen") } })
 
-                manualEntry?.let { draft -> EditBookDialog(draft, title = "Buch manuell erfassen", onDismiss = { manualEntry = null }) { isbnText, title, author ->
+                manualEntry?.let { draft -> EditBookDialog(draft, title = "Buch von Hand eintragen", onDismiss = { manualEntry = null }) { isbnText, title, author ->
                     val isbn = BookIdentity.canonicalIsbn(isbnText)
                     if (isbnText.isNotBlank() && isbn == null) "Bitte ISBN korrigieren oder leer lassen."
                     else if (title.isBlank()) "Bitte einen Titel eingeben."
@@ -951,7 +1154,7 @@ class MainActivity : ComponentActivity() {
                             result.getOrNull() == -1L -> "Diese ISBN ist bereits gespeichert."
                             else -> {
                                 searchInput = ""; statusFilter = BookListQuery.FILTER_ALL; sortMode = BookListQuery.SORT_RECENT
-                                message = "Buch gespeichert."; session.scrollToBookId.value = newBook.id; null
+                                message = "Buch gespeichert."; search.scrollToBookId.value = newBook.id; null
                             }
                         }
                     }
@@ -984,6 +1187,15 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@Composable
+private fun ListPane(padding: PaddingValues, content: @Composable ColumnScope.(Dp, Boolean) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
+        val availableHeight = maxHeight
+        val wideActions = maxWidth >= 360.dp
+        Column(Modifier.fillMaxSize()) { content(availableHeight, wideActions) }
+    }
+}
+
 private const val LIST_HEADER_KEY = "static:list-header"
 
 @androidx.compose.runtime.Composable
@@ -997,6 +1209,6 @@ private fun EmptyState(title: String, text: String, action: Pair<String, () -> U
         }
         Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
         Text(text, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        action?.let { (label, onClick) -> OutlinedButton(onClick = onClick) { Text(label) } }
+        action?.let { (label, onClick) -> OutlinedButton(modifier = Modifier.heightIn(min = ActionButtonHeight), onClick = onClick) { Text(label) } }
     }
 }

@@ -1,0 +1,300 @@
+package de.buchradar.app
+
+import android.content.Context
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import de.buchradar.app.access.AccessKeys
+import de.buchradar.app.data.BuchRadarDatabase
+import de.buchradar.app.data.CheckHistory
+import de.buchradar.app.network.Booklooker
+import de.buchradar.app.network.BooklookerSource
+import de.buchradar.app.network.BuyerSource
+import de.buchradar.app.network.Buyers
+import de.buchradar.app.network.WerzahltmehrBuyer
+import de.buchradar.app.network.KleinanzeigenSource
+import de.buchradar.app.network.BuonoSource
+import de.buchradar.app.network.BookbotSource
+import de.buchradar.app.network.WerzahltmehrSource
+import de.buchradar.app.network.SourceStop
+import de.buchradar.app.network.SourceGuard
+import kotlinx.coroutines.CancellationException
+import java.util.concurrent.TimeUnit
+
+/** Daily prices from further sources for unsold books with ISBN: rebuy buy-back offers and booklooker asking prices (only with a key). */
+object BooklookerRefresh {
+    private const val WORK_NAME = "booklooker-refresh"
+
+    /** Opt-in setting per further buyer (rebuy, Studibuch, Buchlando, Buchmaxe); all off until switched on. */
+    fun enabled(context: Context, buyer: BuyerSource): Boolean =
+        context.applicationContext.getSharedPreferences("buchradar_settings", Context.MODE_PRIVATE).getBoolean(buyer.prefKey, false)
+
+    fun anyBuyer(context: Context) = Buyers.all.any { enabled(context, it) }
+
+    /** Minimum sale value a buyer published, in cent (for the later sales plan). */
+    fun minCents(context: Context, buyerId: String): Int? =
+        context.applicationContext.getSharedPreferences("buchradar_diagnostics", Context.MODE_PRIVATE).getInt("buyer_min_$buyerId", 0).takeIf { it > 0 }
+
+    /** [now] replaces a waiting run (after "Jetzt erneut versuchen" or an app update lifted a pause). */
+    /** Due interval of every source: the "Automatische Prüfung" setting (daily or weekly). */
+    fun intervalMillis(context: Context): Long =
+        context.applicationContext.getSharedPreferences("buchradar_settings", Context.MODE_PRIVATE).getInt("auto_check_days", 7).coerceIn(1, 30) * 86_400_000L
+
+    private fun automatic(context: Context) =
+        context.applicationContext.getSharedPreferences("buchradar_settings", Context.MODE_PRIVATE).getBoolean("auto_check", false)
+
+    /**
+     * [now]: the user asked for it (switch, retry, a check they started). Without it, nothing runs while the
+     * automatic check is off.
+     */
+    fun schedule(context: Context, now: Boolean = false) {
+        AccessKeys.init(context)
+        if (!now && !automatic(context)) return
+        val lifted = SourceGuard.liftFormatPausesAfterUpdate(context, SourceHealth.SOURCES.map { it.first })
+        if (!BooklookerSource.enabled() && !anyBuyer(context)) return
+        val builder = OneTimeWorkRequestBuilder<BooklookerWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
+        // A run the user asked for (switch on, "Jetzt erneut versuchen") should not wait for Android's flexible scheduling.
+        if ((now || lifted) && android.os.Build.VERSION.SDK_INT >= 31) builder.setExpedited(androidx.work.OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+        val request = builder.build()
+        WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(WORK_NAME,
+            if (now || lifted) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, request)
+    }
+
+    /** Returns true when books are left for a later run. */
+    suspend fun run(context: Context): Boolean {
+        AccessKeys.init(context)
+        SourceGuard.liftFormatPausesAfterUpdate(context, SourceHealth.SOURCES.map { it.first })
+        // Early builds read Studibuch's "-1.00" (not bought) as 1 €; those rows are dropped once and fetched again.
+        val diagnostics = context.applicationContext.getSharedPreferences("buchradar_diagnostics", Context.MODE_PRIVATE)
+        if (!diagnostics.getBoolean("studibuch_sign_fix", false)) {
+            BuchRadarDatabase.get(context).bookDao().deleteSource("studibuch")
+            diagnostics.edit().putBoolean("studibuch_sign_fix", true).apply()
+        }
+        var left = false
+        for (buyer in Buyers.all) if (enabled(context, buyer) && buyer != WerzahltmehrBuyer && buyer != KleinanzeigenSource && buyer != BuonoSource && buyer != BookbotSource) left = runBuyer(context, buyer) || left
+        if (enabled(context, KleinanzeigenSource)) left = runKleinanzeigen(context) || left
+        if (enabled(context, BuonoSource)) left = runBuono(context) || left
+        if (enabled(context, BookbotSource)) left = runBookbot(context) || left
+        if (enabled(context, WerzahltmehrBuyer)) left = runWerzahltmehr(context) || left
+        left = runEbay(context) || left
+        return runBooklooker(context) || left
+    }
+
+    private suspend fun runBuyer(context: Context, buyer: BuyerSource): Boolean {
+        if (System.currentTimeMillis() < buyer.pausedUntil(context)) return false
+        val dao = BuchRadarDatabase.get(context).bookDao()
+        val latest = dao.latest(buyer.id).associate { it.isbn to it.seenAt }
+        val due = Booklooker.due(dao.getAll().map { it.isbn to it.soldAt }, latest, System.currentTimeMillis(), intervalMillis(context))
+            .filter { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it) == it }
+        if (due.isEmpty()) return false
+        val deadline = System.currentTimeMillis() + 4 * 60_000L
+        try {
+            if (minCents(context, buyer.id) == null) buyer.minCents(context)?.let {
+                context.applicationContext.getSharedPreferences("buchradar_diagnostics", Context.MODE_PRIVATE).edit().putInt("buyer_min_${buyer.id}", it).apply()
+            }
+            for (batch in due.chunked(buyer.batch)) {
+                if (System.currentTimeMillis() > deadline) return true
+                val offers = buyer.offers(context, batch) ?: return true
+                val at = System.currentTimeMillis()
+                offers.forEach { (isbn, offer) ->
+                    dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = at, status = offer.status.name, priceCents = offer.priceCents,
+                        source = buyer.id, buyer = buyer.label))
+                }
+                if (offers.size < batch.size) return true
+            }
+        } catch (stop: SourceStop) {
+            AppLog.add(context, "${stop.message}; Pause"); return false
+        }
+        dao.pruneHistory(); AppLog.add(context, "${buyer.label}: ${due.size} Bücher abgefragt")
+        return false
+    }
+
+    /**
+     * Werzahltmehr: one comparison per ISBN, stored per buyer as "wzm-<slug>". Buyers that are queried directly
+     * (and Momox) are skipped there, so nothing is counted twice; a buyer missing from a new answer no longer buys.
+     */
+    private suspend fun runWerzahltmehr(context: Context): Boolean {
+        if (System.currentTimeMillis() < WerzahltmehrSource.pausedUntil(context)) return false
+        val dao = BuchRadarDatabase.get(context).bookDao()
+        val latest = dao.latest(WerzahltmehrSource.ID).associate { it.isbn to it.seenAt }
+        val due = Booklooker.due(dao.getAll().map { it.isbn to it.soldAt }, latest, System.currentTimeMillis(), intervalMillis(context))
+            .filter { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it) == it }
+        if (due.isEmpty()) return false
+        val directIds = Buyers.all.filter { it != WerzahltmehrBuyer }.map { it.id }.toSet()
+        var done = 0
+        val results = try {
+            WerzahltmehrSource.offers(context, due.take(WerzahltmehrBuyer.batch)) { isbn, offers ->
+                // Each answer is stored at once, so a run cut short by Android keeps what it got.
+                val at = System.currentTimeMillis()
+                done++
+                // Momox is checked by its own queue; every other buyer is kept, direct ones serve as fallback and cross-check.
+                val kept = offers.filter { it.slug != "momox" }
+                kept.filter { it.slug in directIds }.forEach { o ->
+                    val directRow = dao.lastHistory(isbn, o.slug)
+                    val sameDay = directRow != null && kotlin.math.abs(directRow.seenAt - at) < 86_400_000L
+                    if (sameDay && directRow!!.status == "BUYS" && de.buchradar.app.domain.BuyerMerge.disagree(directRow.priceCents ?: 0, o.cents))
+                        AppLog.add(context, "Gegenprobe ${o.name}: direkt ${(directRow.priceCents ?: 0) / 100.0} €, über Werzahltmehr ${o.cents / 100.0} €")
+                }
+                kept.forEach { o -> dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = at, status = "BUYS", priceCents = o.cents,
+                    source = WerzahltmehrBuyer.sourceOf(o.slug), buyer = o.name)) }
+                val now = kept.map { WerzahltmehrBuyer.sourceOf(it.slug) }.toSet()
+                dao.sourcesLike(isbn, "wzm-%").filter { it !in now }.forEach { gone ->
+                    dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = at, status = "NOT_BUYING", priceCents = null, source = gone,
+                        buyer = dao.lastHistory(isbn, gone)?.buyer))
+                }
+                dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = at, status = "CHECKED", priceCents = null, offers = kept.size, source = WerzahltmehrSource.ID))
+            }
+        } catch (stop: SourceStop) { AppLog.add(context, "${stop.message}; Pause"); return false } ?: return false
+        dao.pruneHistory(); AppLog.add(context, "Werzahltmehr: $done von ${results.size.coerceAtLeast(done)} Büchern mit Antwort")
+        return due.size > done
+    }
+
+    /** Kleinanzeigen: one search per book (ISBN, else title and author), stored as an aggregate under ISBN or "book:<id>". */
+    private suspend fun runKleinanzeigen(context: Context): Boolean {
+        if (System.currentTimeMillis() < KleinanzeigenSource.pausedUntil(context)) return false
+        val dao = BuchRadarDatabase.get(context).bookDao()
+        val latest = dao.latest(CheckHistory.SOURCE_KLEINANZEIGEN).associate { it.isbn to it.seenAt }
+        val now = System.currentTimeMillis()
+        val due = dao.getAll().filter { it.soldAt == null && (it.isbn.isNotBlank() || (!it.title.isNullOrBlank() && !it.author.isNullOrBlank())) }
+            .map { it to it.isbn.ifBlank { Booklooker.bookKey(it.id) } }
+            .filter { (_, key) -> latest[key]?.let { now - it >= intervalMillis(context) } ?: true }
+            .sortedBy { (_, key) -> latest[key] ?: Long.MIN_VALUE }
+        var done = 0
+        for ((book, key) in due.take(KleinanzeigenSource.batch)) {
+            val summary = try { KleinanzeigenSource.search(context, key, book.isbn.takeIf(String::isNotBlank), book.title, book.author) }
+                catch (stop: SourceStop) { AppLog.add(context, "${stop.message}; Pause"); return false }
+            dao.insertHistory(CheckHistory(isbn = key, checkedAt = System.currentTimeMillis(), status = if (summary == null || summary.count == 0) "NO_OFFERS" else "OFFERS",
+                priceCents = summary?.minCents?.takeIf { summary.count > 0 }, offers = summary?.count ?: 0, source = CheckHistory.SOURCE_KLEINANZEIGEN, detail = summary?.encode()))
+            done++
+        }
+        if (done > 0) AppLog.add(context, "Kleinanzeigen: $done Bücher gesucht")
+        return due.size > done
+    }
+
+    /** BUONO: shop and Vinted asking prices per ISBN, stored like booklooker (count and cheapest used offer). */
+    private suspend fun runBuono(context: Context): Boolean {
+        if (System.currentTimeMillis() < BuonoSource.pausedUntil(context)) return false
+        val dao = BuchRadarDatabase.get(context).bookDao()
+        val latest = dao.latest(BuonoSource.id).associate { it.isbn to it.seenAt }
+        val due = Booklooker.due(dao.getAll().map { it.isbn to it.soldAt }, latest, System.currentTimeMillis(), intervalMillis(context))
+            .filter { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it) == it }
+        var done = 0
+        for (isbn in due.take(BuonoSource.batch)) {
+            val offers = try { BuonoSource.lookup(context, isbn) } catch (stop: SourceStop) { AppLog.add(context, "${stop.message}; Pause"); return false } ?: return true
+            val used = offers.filter { it.used }
+            dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = System.currentTimeMillis(), status = if (used.isEmpty()) "NO_OFFERS" else "OFFERS",
+                priceCents = used.minOfOrNull { it.cents }, offers = used.size, source = BuonoSource.id, detail = de.buchradar.app.network.Buono.encode(offers)))
+            done++
+        }
+        if (done > 0) AppLog.add(context, "BUONO: $done Bücher abgefragt")
+        return due.size > done
+    }
+
+    /**
+     * eBay: used asking prices per ISBN through the official Browse API, once both keys are entered. Stored like the
+     * other marketplaces (lower quartile as price, number of comparable offers); never part of the sales plan.
+     * 25 books per run stays far below the API's daily limit.
+     */
+    private suspend fun runEbay(context: Context): Boolean {
+        val ebay = de.buchradar.app.network.EbayPriceSource.forApp(context)
+        if (!ebay.enabled) return false
+        val dao = BuchRadarDatabase.get(context).bookDao()
+        val latest = dao.latest(CheckHistory.SOURCE_EBAY).associate { it.isbn to it.seenAt }
+        val due = Booklooker.due(dao.getAll().map { it.isbn to it.soldAt }, latest, System.currentTimeMillis(), intervalMillis(context))
+            .filter { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it) == it }
+        var done = 0
+        for (isbn in due.take(EBAY_BATCH)) {
+            val summary = try { ebay.summary(isbn, fresh = true) } catch (error: kotlinx.coroutines.CancellationException) { throw error }
+                catch (error: Exception) { AppLog.add(context, "eBay: Abfrage fehlgeschlagen (${error.javaClass.simpleName}); später erneut"); return true }
+            dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = System.currentTimeMillis(), status = if (summary == null) "NO_OFFERS" else "OFFERS",
+                priceCents = summary?.lowCents, offers = summary?.count ?: 0, source = CheckHistory.SOURCE_EBAY))
+            done++
+        }
+        if (done > 0) AppLog.add(context, "eBay: $done Bücher abgefragt")
+        return due.size > done
+    }
+
+    private const val EBAY_BATCH = 25
+
+    /** Bookbot: commission estimate per ISBN, stored as "want|min|max" (never a buy-back price). */
+    private suspend fun runBookbot(context: Context): Boolean {
+        if (System.currentTimeMillis() < BookbotSource.pausedUntil(context)) return false
+        val dao = BuchRadarDatabase.get(context).bookDao()
+        val latest = dao.latest(BookbotSource.id).associate { it.isbn to it.seenAt }
+        val due = Booklooker.due(dao.getAll().map { it.isbn to it.soldAt }, latest, System.currentTimeMillis(), intervalMillis(context))
+            .filter { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it) == it }
+        var done = 0
+        for (isbn in due.take(BookbotSource.batch)) {
+            val e = try { BookbotSource.estimate(context, isbn) } catch (stop: SourceStop) { AppLog.add(context, "${stop.message}; Pause"); return false } ?: return true
+            dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = System.currentTimeMillis(), status = if (e.want) "ESTIMATE" else "NOT_BUYING",
+                priceCents = e.minCents, source = BookbotSource.id, detail = de.buchradar.app.network.Bookbot.encode(e)))
+            done++
+        }
+        if (done > 0) AppLog.add(context, "Bookbot: $done Bücher geschätzt")
+        return due.size > done
+    }
+
+    private suspend fun runBooklooker(context: Context): Boolean {
+        if (!BooklookerSource.enabled() || System.currentTimeMillis() < BooklookerSource.pausedUntil(context)) return false
+        val dao = BuchRadarDatabase.get(context).bookDao()
+        val latest = dao.latest(CheckHistory.SOURCE_BOOKLOOKER).associate { it.isbn to it.seenAt }
+        val due = Booklooker.due(dao.getAll().map { it.isbn to it.soldAt }, latest, System.currentTimeMillis(), intervalMillis(context))
+        val deadline = System.currentTimeMillis() + 8 * 60_000L
+        for ((index, isbn) in due.withIndex()) {
+            if (System.currentTimeMillis() > deadline) return true
+            val answer = try {
+                BooklookerSource.overview(context, isbn)
+            } catch (stop: SourceStop) {
+                AppLog.add(context, "${stop.message}; Pause")
+                return false
+            } ?: return index < due.size
+            val overview = answer.value
+            dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = System.currentTimeMillis(),
+                status = when { overview == null -> "INVALID"; overview.usedCount > 0 -> "OFFERS"; else -> "NO_OFFERS" },
+                priceCents = overview?.usedMinCents, offers = overview?.usedCount, source = CheckHistory.SOURCE_BOOKLOOKER))
+        }
+        if (due.isNotEmpty()) { dao.pruneHistory(); AppLog.add(context, "booklooker: ${due.size} Bücher abgefragt") }
+        return runBooklookerWithoutIsbn(context, latest, deadline)
+    }
+
+    /** Books without ISBN: daily title-and-author search, at most [NO_ISBN_PER_RUN] per run, stored under "book:<id>". */
+    private suspend fun runBooklookerWithoutIsbn(context: Context, latest: Map<String, Long>, deadline: Long): Boolean {
+        val dao = BuchRadarDatabase.get(context).bookDao()
+        val now = System.currentTimeMillis()
+        val due = dao.getAll().filter { it.isbn.isBlank() && it.soldAt == null && !it.title.isNullOrBlank() && !it.author.isNullOrBlank() }
+            .filter { book -> latest[Booklooker.bookKey(book.id)]?.let { now - it >= intervalMillis(context) } ?: true }
+        for (book in due.take(NO_ISBN_PER_RUN)) {
+            if (System.currentTimeMillis() > deadline) return true
+            val answer = try { BooklookerSource.search(context, book.title!!, book.author!!, maxWaitMillis = 60_000L) }
+                catch (stop: SourceStop) { AppLog.add(context, "${stop.message}; Pause"); return false } ?: return true
+            answer.code?.let { AppLog.add(context, "booklooker-Suche: Antwort ohne Trefferliste (${it.take(120)}), als keine Treffer gewertet") }
+            val hits = answer.value ?: continue
+            val matches = Booklooker.similar(book.title, book.author, hits)
+            dao.insertHistory(CheckHistory(isbn = Booklooker.bookKey(book.id), checkedAt = System.currentTimeMillis(),
+                status = if (matches.isEmpty()) "NO_OFFERS" else "OFFERS", priceCents = matches.minOfOrNull { it.priceCents },
+                offers = matches.size, source = CheckHistory.SOURCE_BOOKLOOKER))
+        }
+        if (due.isNotEmpty()) AppLog.add(context, "booklooker: ${minOf(due.size, NO_ISBN_PER_RUN)} Bücher ohne ISBN gesucht")
+        return due.size > NO_ISBN_PER_RUN
+    }
+
+    private const val NO_ISBN_PER_RUN = 10
+}
+
+class BooklookerWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = try {
+        if (BooklookerRefresh.run(applicationContext)) Result.retry() else Result.success()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        AppLog.add(applicationContext, "booklooker-Abfrage unterbrochen (${error.javaClass.simpleName})")
+        Result.retry()
+    }
+}

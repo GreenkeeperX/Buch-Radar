@@ -49,7 +49,26 @@ optionaler eigener Google-Books-Schlüssel nur für private Builds. Zwei Runden
 Codex-Gesamtprüfung; Befunde behoben. Details und Grenzen in `implementation-status.md`
 und `tools/recognition/README.md`. Regalerkennung bleibt deutlich verbesserungsbedürftig.
 
+Im aktuellen Arbeitsstand stehen die Suchaktionen unter dem Eingabefeld. Beim
+Tippen zeigt die Liste sofort den ersten Treffer und die Trefferzahl. Der Stand
+einer laufenden Momox-Prüfung bleibt beim Scrollen sichtbar.
+
+Der frühere Coververgleich (Hash/Histogramm) ergab keinen brauchbaren Schwellenwert
+und wurde entfernt. Seit PR #5 bestätigt `cover/CoverVerifier` (OpenCV ORB plus
+RANSAC, ab 120 Inliern) Kandidaten beim Einzelbuch: nur hinter `coverEvidenceAllowed`
+(Buch oder Automatik mit stabil erkanntem Einzelbuch, nie Regal/Korrektur), nur als
+positiver Hinweis; ein bestätigter Kandidat rückt nur vor andere Ausgaben desselben
+Werks (Titel und Autor). Sonst bleibt die Textreihenfolge. Die App enthält bewusst nur
+arm64-v8a-Bibliotheken (Zielgeräte Pixel 9a); 32-Bit-Geräte und x86-Emulatoren
+sind damit ausgeschlossen.
+
 ## Nächste konkrete Arbeit
+
+Stand 01.12.2026: Kamera, Zugänge, weitere Preisquellen, Verkaufsplan und Links sind auf
+`claude/fraktur` (PR-Kette #2 → #4 → #5 → #6) umgesetzt und auf dem Testgerät installiert,
+aber noch nicht in `main`. Details in [implementation-status.md](implementation-status.md).
+Als Nächstes: Kette nach `main` zusammenführen, Audit bei 200 % Schrift reparieren, danach
+Release. PR #3 (Regalerkennung) ist nicht in der Kette enthalten und gesondert zu entscheiden.
 
 1. Die noch offenen Review-Bereiche mit Codebelegen und Abnahmekriterien abgleichen.
 2. Erkennungsqualität messbar machen und räumliche Rücken-/Covererkennung verbessern.

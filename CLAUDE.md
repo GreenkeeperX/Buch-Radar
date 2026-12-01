@@ -42,7 +42,7 @@ virtuellen Umgebung installieren, dann im Ordner `backend`:
   Regal-Nachbearbeitung, unabhängig von der Bücherdatenbank.
 - `data/`: Room, Migrationen, Warteschlange, Angebote und Export/Import.
 - `MomoxCheckCoordinator.kt`, `MomoxPeriodicWorker.kt`: gemeinsamer Prüfablauf.
-- `network/`: konkrete Katalogausgaben, Quellenzugriff, Coververgleich, Momox.
+- `network/`: konkrete Katalogausgaben, Quellenzugriff, Momox.
 - `scanner/`: CameraX, lokale ML-Kit-Erkennung und Stabilitätsregeln.
 - `src/test` und `src/androidTest` unter `android/app`: Regressionstests.
 - `backend/`: unangebundener Demoentwurf, keine echte Momox-Implementierung.
@@ -54,10 +54,13 @@ virtuellen Umgebung installieren, dann im Ordner `backend`:
 - Fehlgeschlagene Prüfungen dürfen den letzten gültigen Preis nicht löschen.
 - Nur UI-Coroutines mit Compose-FrameClock dürfen Listenanimationen ausführen.
 - Kamera-Bilder bleiben lokal und kurzlebig. Regal-Fortsetzung speichert keine Fotos.
-- Keine Qualitätsbehauptungen ohne Messung an Referenzfällen. Der Covermodus ist
-  textgestützte Kandidatensuche mit experimentellem Bildvergleich, keine Bildsuchmaschine.
+- Keine Qualitätsbehauptungen ohne Messung an Referenzfällen. Katalogtreffer
+  behalten die Reihenfolge der Textsuche; einzige Ausnahme: eine Cover-Bestätigung
+  rückt eine Ausgabe vor andere Ausgaben desselben Werks.
 - GPL-3.0-only erhalten. Keine Zugangswerte, privaten Bilder, Listen, Gerätekennungen
   oder lokalen Pfade veröffentlichen; auch APK-Inhalte prüfen.
+  `tools/check-secrets.sh` läuft in CI und als Commit-Hook
+  (`git config core.hooksPath tools/githooks`, einmal je Klon); Funde nie umgehen.
 
 Arbeite die offenen Review-Aufgaben weiter ab. Ein grüner Build erledigt weder den
 gesamten Review noch den Nachweis guter Regal-/Covererkennung. Fertige geprüfte

@@ -1,0 +1,68 @@
+{
+ "purchasable": [
+  {
+   "productId": 1192799,
+   "price": 211,
+   "accepted": true,
+   "product": {
+    "id": 1192799,
+    "name": "Harry Potter und der Stein der Weisen (Harry Potter 1)",
+    "price_purchase": 211,
+    "identifiers_ean": [
+     "9783551354013"
+    ],
+    "identifiers_isbn": [
+     "3551354014"
+    ],
+    "publisher": "Carlsen",
+    "purchase_a1_price": 211,
+    "purchase_a4_price": 211,
+    "is_purchaseable": true,
+    "allowed_purchase": true,
+    "purchase_stop": false
+   }
+  },
+  {
+   "productId": 1,
+   "price": 55,
+   "accepted": true,
+   "product": {
+    "id": 1,
+    "name": "Zweites Buch",
+    "price_purchase": 55,
+    "identifiers_ean": [
+     "9783423214124"
+    ],
+    "identifiers_isbn": [
+     "3423214124"
+    ]
+   }
+  }
+ ],
+ "nonPurchasable": [
+  {
+   "productId": 2,
+   "price": 0,
+   "accepted": false,
+   "product": {
+    "id": 2,
+    "name": "Nicht gesucht",
+    "identifiers_ean": [
+     "9780140328721"
+    ],
+    "identifiers_isbn": [
+     "0140328726"
+    ]
+   }
+  }
+ ],
+ "notFoundIdentifiers": [
+  "9783161484100"
+ ],
+ "originalIdentifiers": [
+  "9783551354013",
+  "9783423214124",
+  "9780140328721",
+  "9783161484100"
+ ]
+}

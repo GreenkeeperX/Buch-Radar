@@ -19,16 +19,58 @@ object BookIdentity {
     // java.util.regex and overflowed the stack on long stripe noise.
     private val barcodeRun = Regex("[0-9OoIl|!gSB\"'` ]+")
 
-    // Never join digits across lines, words or separate numeric fields. Ambiguous pages
-    // containing several valid ISBNs require the user to choose an edition.
-    fun isbnsInText(text: String): List<String> = text.take(4_000).lineSequence().flatMap { line ->
-        val direct = isbnPattern.findAll(line)
-            .mapNotNull { match -> canonicalIsbn(match.value.filter { it.isDigit() || it == 'X' || it == 'x' }.uppercase()) }
-            .toList()
-        // A line can hold a printed ISBN and a barcode line of another edition; keep both, so
-        // several different ISBNs stay ambiguous instead of silently picking the first.
-        (direct + barcodeLineIsbns(line)).asSequence()
-    }.distinct().toList()
+    private val isbnLabel = Regex("(?i)\\bISBN(?:-1[03])?\\b")
+
+    /** One ISBN found in text; [labelled] when "ISBN" stands before it in the same line. */
+    data class IsbnCandidate(val isbn: String, val labelled: Boolean, val printedAs13: Boolean)
+
+    /**
+     * All plausible ISBNs in [text], line by line (never joined across lines). An ISBN-10 without the
+     * "ISBN" label must be written without spaces (contiguous or hyphenated): print-run lines such as
+     * "9 8 7 6 5 4 3 2 1 2020" otherwise yield checksum-valid numbers about one time in ten.
+     */
+    fun isbnCandidates(text: String): List<IsbnCandidate> = text.take(4_000).lineSequence().flatMap { line ->
+        val labelAt = isbnLabel.find(line)?.range?.first
+        val direct = isbnPattern.findAll(line).mapNotNull { match ->
+            val digits = match.value.filter { it.isDigit() || it == 'X' || it == 'x' }.uppercase()
+            val labelled = labelAt != null && labelAt < match.range.first
+            if (digits.length == 10 && !labelled && match.value.any(Char::isWhitespace)) return@mapNotNull null
+            canonicalIsbn(digits)?.let { IsbnCandidate(it, labelled, printedAs13 = digits.length == 13) }
+        }.toList()
+        // A line can hold a printed ISBN and a barcode line of another edition; keep both.
+        (direct + barcodeLineIsbns(line).map { IsbnCandidate(it, labelled = labelAt != null, printedAs13 = true) }).asSequence()
+    }.groupBy { it.isbn }.map { (isbn, found) -> IsbnCandidate(isbn, found.any { it.labelled }, found.any { it.printedAs13 }) }
+
+    /**
+     * Candidates of the best tier: labelled ISBNs win; without a label, 978/979 numbers win over bare
+     * ISBN-10s. Several entries in the result are real alternatives (e.g. hardcover and paperback).
+     */
+    fun rankedIsbns(text: String): List<String> {
+        val all = isbnCandidates(text)
+        val tier = all.filter { it.labelled }.ifEmpty { all.filter { it.printedAs13 }.ifEmpty { all } }
+        return tier.map { it.isbn }
+    }
+
+    fun isbnsInText(text: String): List<String> = isbnCandidates(text).map { it.isbn }
+
+    /** An ISBN worth taking without asking: 978/979 or labelled, and the only one of the best tier. */
+    fun confidentIsbn(text: String): String? {
+        val all = isbnCandidates(text)
+        val tier = all.filter { it.labelled }.ifEmpty { all.filter { it.printedAs13 } }
+        return tier.singleOrNull()?.isbn
+    }
+
+    /**
+     * The ISBN encoded in a barcode or QR code: an EAN-13 must be 978/979; a QR code counts only with a
+     * 13-digit 978/979 number or an explicit "isbn" parameter, never with an arbitrary ID.
+     */
+    fun isbnFromCode(raw: String?, qr: Boolean): String? {
+        if (raw == null) return null
+        val compact = canonicalIsbn(raw)?.takeIf { it.startsWith("978") || it.startsWith("979") }
+        if (!qr) return compact
+        return compact ?: Regex("(?i)isbn[=:/ ]*([0-9Xx-]{10,17})").find(raw)?.groupValues?.get(1)?.let(::canonicalIsbn)
+            ?: Regex("(?<![0-9])97[89][0-9]{10}(?![0-9])").findAll(raw).map { it.value }.distinct().singleOrNull()?.let(::canonicalIsbn)
+    }
 
     /**
      * Recovers an EAN-13 from the human-readable line under a barcode, e.g. `9ll783125171541`
@@ -71,5 +113,5 @@ object BookIdentity {
         }
     }.distinct().toList()
 
-    fun unambiguousIsbn(text: String): String? = isbnsInText(text).singleOrNull()
+    fun unambiguousIsbn(text: String): String? = rankedIsbns(text).singleOrNull()
 }

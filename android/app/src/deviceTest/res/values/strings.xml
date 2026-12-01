@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Shown in app info and the recents list; never the name of the real app. -->
+    <string name="app_name">BR-Test (nicht benutzen)</string>
+</resources>
