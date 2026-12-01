@@ -13,8 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.withStyle
@@ -109,6 +108,7 @@ fun BuyerOfferRow(offer: BuyerOffer, bestCents: Int?, onMark: ((String?) -> Unit
                 Text(amount, style = MaterialTheme.typography.titleMedium, color = color, fontWeight = FontWeight.SemiBold)
                 if (ratingWord.isNotEmpty()) Text(ratingWord, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            if (onOpen != null) Chevron()
         }
         if (onMark != null) Box {
             IconButton(onClick = { menu = true }) { Icon(androidx.compose.material.icons.Icons.Filled.MoreVert, contentDescription = "Optionen für ${offer.name}") }
@@ -163,8 +163,21 @@ fun ExternalLinkDialog(name: String, url: String, copyText: String?, onDismiss: 
 /** Marketplace asking prices (booklooker, eBay): neutral text, amounts in violet because they are only uncertain asking prices. */
 @Composable
 fun MarketplaceLine(text: String, name: String? = null, onOpen: (() -> Unit)? = null, source: String? = null) {
+    val styled = uncertainAmounts(text)
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .then(if (onOpen != null) Modifier.pressable("Bei ${name ?: "der Quelle"} ansehen, öffnet Browser", onOpen) else Modifier),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        source?.let { Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(de.buchradar.app.ui.BuyerColors.of(it))) }
+        Text(styled, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        if (onOpen != null) Chevron()
+    }
+}
+
+/** Euro amounts in [text] in violet ("estimated / uncertain"), the rest unchanged. */
+@Composable
+fun uncertainAmounts(text: String): androidx.compose.ui.text.AnnotatedString {
     val violet = LocalStatusColors.current.uncertain
-    val styled = androidx.compose.ui.text.buildAnnotatedString {
+    return androidx.compose.ui.text.buildAnnotatedString {
         var last = 0
         Regex("\\d{1,3}(?:\\.\\d{3})*,\\d{2}[\\s\\u00A0]?€").findAll(text).forEach { m ->
             append(text.substring(last, m.range.first))
@@ -173,23 +186,13 @@ fun MarketplaceLine(text: String, name: String? = null, onOpen: (() -> Unit)? = 
         }
         append(text.substring(last))
     }
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        .then(if (onOpen != null) Modifier.pressable("Bei ${name ?: "der Quelle"} ansehen, öffnet Browser", onOpen) else Modifier),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        source?.let { Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(de.buchradar.app.ui.BuyerColors.of(it))) }
-        Text(styled, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-    }
 }
 
-/**
- * Rows that open a source's page give the same feedback as a book card: they shrink a little while pressed and the
- * ripple fills a rounded area. No extra symbol, so nothing reads like a price trend.
- */
+/** Rows that open a source's page: ripple on press and a grey chevron at the end, as in settings lists. */
 @Composable
-private fun Modifier.pressable(label: String, onClick: () -> Unit): Modifier {
-    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by androidx.compose.animation.core.animateFloatAsState(if (pressed) 0.97f else 1f, label = "press")
-    return this.graphicsLayer { scaleX = scale; scaleY = scale }.clip(RoundedCornerShape(12.dp))
-        .clickable(interactionSource = interaction, indication = androidx.compose.material3.ripple(), onClickLabel = label, onClick = onClick)
-}
+private fun Modifier.pressable(label: String, onClick: () -> Unit): Modifier =
+    clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = label, onClick = onClick)
+
+@Composable
+private fun Chevron() = Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.clearAndSetSemantics {})

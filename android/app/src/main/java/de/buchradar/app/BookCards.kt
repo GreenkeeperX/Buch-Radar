@@ -420,7 +420,11 @@ internal fun NotYetAsked(total: Int, onOpen: () -> Unit) {
     if (missing < 10 && missing * 10 < total) return
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Quellen in den Einstellungen ansehen", onClick = onOpen),
         verticalAlignment = Alignment.CenterVertically) {
-        Text("Weitere Quellen: " + (if (missing == 1) "1 Buch" else "$missing Bücher") + " noch nicht abgefragt",
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // Link look: the lead-in in the app colour, a grey chevron at the end.
+        Text(androidx.compose.ui.text.buildAnnotatedString {
+            withStyle(androidx.compose.ui.text.SpanStyle(color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)) { append("Weitere Quellen:") }
+            append(" " + (if (missing == 1) "1 Buch" else "$missing Bücher") + " noch nicht abgefragt")
+        }, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

@@ -113,6 +113,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.foundation.selection.triStateToggleable
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -188,6 +190,15 @@ class MainActivity : ComponentActivity() {
                 val database = remember(context) { BuchRadarDatabase.get(context) }
                 val dao = remember(database) { database.bookDao() }
                 LaunchedEffect(Unit) { catchingOperation { MomoxCheckCoordinator.resumeIfAccessArrived(context) } }
+                // Once: titles and authors stored before text cleaning (NFC, no control characters).
+                LaunchedEffect(Unit) {
+                    val prefs = context.getSharedPreferences("buchradar_diagnostics", android.content.Context.MODE_PRIVATE)
+                    if (!prefs.getBoolean("text_clean_v1", false)) catchingOperation {
+                        val fixed = de.buchradar.app.data.BuchRadarDatabase.get(context).bookDao().cleanStoredText()
+                        if (fixed > 0) AppLog.add(context, "Titel bereinigt: $fixed")
+                        prefs.edit().putBoolean("text_clean_v1", true).apply()
+                    }
+                }
                 val books by dao.observeAll().collectAsState(initial = emptyList())
                 val soldBooks by dao.observeSold().collectAsState(initial = emptyList())
                 val pendingIsbns by dao.observePendingIsbns().collectAsState(initial = emptyList())
@@ -419,7 +430,8 @@ class MainActivity : ComponentActivity() {
                 val visibleBooks = remember(books, soldBooks, showSoldBooks, statusFilter, sortMode, searchInput) {
                     // Status chips exist only for active books; a filter chosen there must not hide sold books.
                     BookListQuery.apply(if (showSoldBooks) soldBooks else books, searchInput,
-                        if (showSoldBooks) BookListQuery.FILTER_ALL else statusFilter, sortMode, showSoldBooks)
+                        if (showSoldBooks) BookListQuery.FILTER_ALL else statusFilter,
+                        if (showSoldBooks && sortMode == BookListQuery.SORT_BUYER) BookListQuery.SORT_RECENT else sortMode, showSoldBooks)
                 }
                 val totals = remember(books, soldBooks, showSoldBooks) { BookListQuery.totals(if (showSoldBooks) soldBooks else books) }
                 val visibleIds = visibleBooks.map { it.id }.toSet()
@@ -849,16 +861,19 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             }
                                         }
+                                        // Sold books have no buyer to group by; the sort stays on the right as in "Bücher".
+                                        val shownSort = if (showSoldBooks && sortMode == BookListQuery.SORT_BUYER) BookListQuery.SORT_RECENT else sortMode
+                                        if (showSoldBooks) androidx.compose.foundation.layout.Spacer(Modifier.size(0.dp))
                                         Box {
                                             TextButton(onClick = { sortMenuOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                                                 Icon(painterResource(R.drawable.ic_sort), contentDescription = null, modifier = Modifier.size(18.dp).padding(end = 2.dp))
-                                                Text(BookListQuery.sortLabel(sortMode), maxLines = 1)
+                                                Text(BookListQuery.sortLabel(shownSort), maxLines = 1)
                                                 Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
                                             }
                                             DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
-                                                BookListQuery.sorts.forEach { (key, label) ->
+                                                BookListQuery.sorts.filter { !showSoldBooks || it.first != BookListQuery.SORT_BUYER }.forEach { (key, label) ->
                                                     DropdownMenuItem(text = { Text(label) }, onClick = { sortMode = key; sortMenuOpen = false },
-                                                        trailingIcon = if (key == sortMode) { { Icon(Icons.Filled.Check, contentDescription = "Ausgewählt") } } else null)
+                                                        trailingIcon = if (key == shownSort) { { Icon(Icons.Filled.Check, contentDescription = "Ausgewählt") } } else null)
                                                 }
                                             }
                                         }
@@ -994,7 +1009,21 @@ class MainActivity : ComponentActivity() {
                                         item(key = "group:${group.key}") { BuyerGroupHeader(group.label, group.items.size, group.sumCents,
                                             if (group.key.startsWith("__")) null else plan.totals.firstOrNull { it.buyer == group.key }?.minCents,
                                             shippingCents = plan.totals.firstOrNull { it.buyer == group.key }?.shippingCents ?: 0,
-                                            source = group.key.takeIf { !it.startsWith("__") }, isbns = group.items.mapNotNull { it.isbn.takeIf(String::isNotBlank) }) }
+                                            source = group.key.takeIf { !it.startsWith("__") }, isbns = group.items.mapNotNull { it.isbn.takeIf(String::isNotBlank) })
+                                            // While selecting: one box per buyer section (all / some / none of its titles).
+                                            if (selectionMode) {
+                                                val ids = group.items.map { it.id }.toSet()
+                                                val chosen = ids.count { it in selectedIsbns }
+                                                val state = when (chosen) { 0 -> androidx.compose.ui.state.ToggleableState.Off; ids.size -> androidx.compose.ui.state.ToggleableState.On
+                                                    else -> androidx.compose.ui.state.ToggleableState.Indeterminate }
+                                                val toggle = { selectedIsbns = if (chosen == ids.size) selectedIsbns - ids else selectedIsbns + ids }
+                                                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).triStateToggleable(state = state, role = Role.Checkbox, onClick = toggle),
+                                                    verticalAlignment = Alignment.CenterVertically) {
+                                                    TriStateCheckbox(state = state, onClick = null)
+                                                    Text("Alle (${ids.size}) auswählen", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyLarge)
+                                                }
+                                            }
+                                        }
                                         items(group.items, key = { "book:${it.id}" }) { book ->
                                             card(book, plan.assignments[book.id]?.takeIf { it.buyer != "momox" }?.let { (planLabels[it.buyer] ?: it.buyer) to it.cents })
                                         }
