@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.withStyle
@@ -76,7 +77,7 @@ fun BuyerOfferRow(offer: BuyerOffer, bestCents: Int?, onMark: ((String?) -> Unit
     val ignored = offer.check == OfferCheck.Status.IGNORED
     val unusual = offer.check == OfferCheck.Status.UNUSUAL
     val level = if (offer.unknown || offer.at == null || ignored || unusual || offer.stale) null else OfferRating.rate(offer.cents, bestCents)
-    val color = when { ignored || offer.stale -> MaterialTheme.colorScheme.outline; unusual -> LocalStatusColors.current.caution; else -> levelColor(level) }
+    val color = when { ignored || offer.stale -> MaterialTheme.colorScheme.outline; unusual -> LocalStatusColors.current.uncertain; else -> levelColor(level) }
     val amount = when {
         offer.at == null -> "nicht geprüft"
         offer.unknown -> "kennt die ISBN nicht"
@@ -99,6 +100,7 @@ fun BuyerOfferRow(offer: BuyerOffer, bestCents: Int?, onMark: ((String?) -> Unit
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (offer.source.isNotEmpty()) Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(de.buchradar.app.ui.BuyerColors.of(offer.source)))
                     Text(offer.name, style = MaterialTheme.typography.bodyLarge, color = if (ignored) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface)
+                    if (onOpen != null) OpensLink()
                 }
                 offer.at?.let { Text((if (offer.stale) "Stand vom " else "Stand ") + stand(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 offer.minCents?.let { min -> MinimumLine(min, offer.totalCents) }
@@ -158,12 +160,31 @@ fun ExternalLinkDialog(name: String, url: String, copyText: String?, onDismiss: 
     }, dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } })
 }
 
-/** Marketplace asking prices (booklooker, eBay): neutral text, clearly marked as uncertain. */
+/** Marketplace asking prices (booklooker, eBay): neutral text, amounts in violet because they are only uncertain asking prices. */
 @Composable
-fun MarketplaceLine(text: String, name: String? = null, onOpen: (() -> Unit)? = null) {
+fun MarketplaceLine(text: String, name: String? = null, onOpen: (() -> Unit)? = null, source: String? = null) {
+    val violet = LocalStatusColors.current.uncertain
+    val styled = androidx.compose.ui.text.buildAnnotatedString {
+        var last = 0
+        Regex("\\d{1,3}(?:\\.\\d{3})*,\\d{2}[\\s\\u00A0]?€").findAll(text).forEach { m ->
+            append(text.substring(last, m.range.first))
+            withStyle(androidx.compose.ui.text.SpanStyle(color = violet, fontWeight = FontWeight.SemiBold)) { append(m.value) }
+            last = m.range.last + 1
+        }
+        append(text.substring(last))
+    }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .then(if (onOpen != null) Modifier.clickable(onClickLabel = "Bei ${name ?: "der Quelle"} ansehen", onClick = onOpen) else Modifier),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, style = MaterialTheme.typography.bodyMedium)
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        source?.let { Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(de.buchradar.app.ui.BuyerColors.of(it))) }
+        Text(styled, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        if (onOpen != null) OpensLink()
     }
+}
+
+/** Small arrow after a name: the row opens the source's page (after a confirmation). Not read aloud; the click label says it. */
+@Composable
+private fun OpensLink() {
+    Text("↗", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.clearAndSetSemantics {})
 }

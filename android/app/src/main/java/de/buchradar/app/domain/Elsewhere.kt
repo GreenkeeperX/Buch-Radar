@@ -27,8 +27,9 @@ object Elsewhere {
     fun euro(cents: Int): String = java.text.NumberFormat.getCurrencyInstance(java.util.Locale.GERMANY).format(cents / 100.0).replace('\u00A0', ' ')
 
     /**
-     * One hint per book. [marketplaceAbove] must already be measured against the best confirmed buyer (not only
-     * Momox): a marketplace clearly above every buy-back offer wins; otherwise a buyer paying more than Momox does.
+     * One hint per book (only a hint, never part of the best price or the plan). [marketplaceAbove] must already be
+     * measured against the best confirmed buyer (not only Momox): a marketplace clearly above every buy-back offer
+     * wins; otherwise a buyer paying more than Momox does.
      */
     fun note(momoxOfferCents: Int?, momoxCheckedAt: Long?, buyBacks: List<BuyBack>, marketplaceAbove: Boolean, now: Long, freshMillis: Long = FRESH_MILLIS): Note? {
         if (marketplaceAbove) return Note(if (momoxOfferCents == null && buyBacks.none { now - it.at <= freshMillis }) SELLABLE else MAYBE_MORE, null, sure = false)
@@ -89,22 +90,24 @@ object OfferCheck {
     enum class Status { OK, IGNORED, UNUSUAL }
     data class Offer(val source: String, val cents: Int?)
 
-    fun unusual(cents: Int, othersCents: List<Int>, marketMinCents: Int?): Boolean {
+    /**
+     * Judged only against other buy-back offers. Marketplace asking prices are the least certain data and cannot be
+     * ignored by the user, so they never decide whether a buyer counts.
+     */
+    fun unusual(cents: Int, othersCents: List<Int>): Boolean {
         val second = othersCents.filter { it > 0 }.maxOrNull()
-        val farAbove = second != null && cents > second * 3 && cents - second > 500
-        val aboveMarket = marketMinCents != null && marketMinCents > 0 && cents > marketMinCents
-        return farAbove || aboveMarket
+        return second != null && cents > second * 3 && cents - second > 500
     }
 
     /** [ignored] sources; [confirmed] source → price the user accepted. Momox is never judged here. */
-    fun statuses(offers: List<Offer>, ignored: Set<String>, confirmed: Map<String, Int?>, marketMinCents: Int?): Map<String, Status> =
+    fun statuses(offers: List<Offer>, ignored: Set<String>, confirmed: Map<String, Int?>): Map<String, Status> =
         offers.associate { offer ->
             val cents = offer.cents
             offer.source to when {
                 offer.source in ignored -> Status.IGNORED
                 offer.source == "momox" || cents == null || cents <= 0 -> Status.OK
                 confirmed[offer.source] == cents -> Status.OK
-                unusual(cents, offers.filter { it.source != offer.source && it.source !in ignored }.mapNotNull { it.cents }, marketMinCents) -> Status.UNUSUAL
+                unusual(cents, offers.filter { it.source != offer.source && it.source !in ignored }.mapNotNull { it.cents }) -> Status.UNUSUAL
                 else -> Status.OK
             }
         }

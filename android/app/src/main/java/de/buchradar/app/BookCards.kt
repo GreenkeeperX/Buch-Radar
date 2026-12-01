@@ -360,7 +360,7 @@ internal fun BestPriceMark(best: de.buchradar.app.domain.BestPrice.Status, long:
 @Composable
 internal fun ElsewhereNote(note: de.buchradar.app.domain.Elsewhere.Note, modifier: Modifier = Modifier) {
     val status = de.buchradar.app.ui.LocalStatusColors.current
-    val accent = if (note.sure) status.success else status.caution
+    val accent = if (note.sure) status.success else status.uncertain
     val strong = androidx.compose.ui.text.SpanStyle(color = accent, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
     val text = androidx.compose.ui.text.buildAnnotatedString {
         when {

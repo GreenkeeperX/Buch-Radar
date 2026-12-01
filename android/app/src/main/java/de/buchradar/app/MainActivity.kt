@@ -897,8 +897,7 @@ class MainActivity : ComponentActivity() {
                                     val checked = de.buchradar.app.domain.OfferCheck.statuses(
                                         listOf(de.buchradar.app.domain.OfferCheck.Offer("momox", momox)) + bought.map { de.buchradar.app.domain.OfferCheck.Offer(it.source, it.priceCents) },
                                         marks.filter { it.mark == de.buchradar.app.data.OfferMark.IGNORE }.map { it.source }.toSet(),
-                                        marks.filter { it.mark == de.buchradar.app.data.OfferMark.CONFIRM }.associate { it.source to it.priceCents },
-                                        booklookerByIsbn[book.isbn]?.takeIf { (it.offers ?: 0) > 0 }?.priceCents)
+                                        marks.filter { it.mark == de.buchradar.app.data.OfferMark.CONFIRM }.associate { it.source to it.priceCents })
                                     val momoxFresh = book.lastCheckedAt != null && System.currentTimeMillis() - book.lastCheckedAt <= freshLimit
                                     val candidates = listOfNotNull(momox?.takeIf { momoxFresh }?.let { de.buchradar.app.domain.BuyerGroups.Best("momox", "Momox", it) }) +
                                         bought.filter { checked[it.source] == de.buchradar.app.domain.OfferCheck.Status.OK }
@@ -916,8 +915,7 @@ class MainActivity : ComponentActivity() {
                                         val checked = de.buchradar.app.domain.OfferCheck.statuses(
                                             listOf(de.buchradar.app.domain.OfferCheck.Offer("momox", momox)) + bought.map { de.buchradar.app.domain.OfferCheck.Offer(it.source, it.priceCents) },
                                             marks.filter { it.mark == de.buchradar.app.data.OfferMark.IGNORE }.map { it.source }.toSet(),
-                                            marks.filter { it.mark == de.buchradar.app.data.OfferMark.CONFIRM }.associate { it.source to it.priceCents },
-                                            booklookerByIsbn[book.isbn]?.takeIf { (it.offers ?: 0) > 0 }?.priceCents)
+                                            marks.filter { it.mark == de.buchradar.app.data.OfferMark.CONFIRM }.associate { it.source to it.priceCents })
                                         val map = mutableMapOf<String, Int>()
                                         if (momox != null && checked["momox"] == de.buchradar.app.domain.OfferCheck.Status.OK) map["momox"] = momox
                                         bought.filter { checked[it.source] == de.buchradar.app.domain.OfferCheck.Status.OK }.forEach {
@@ -968,8 +966,7 @@ class MainActivity : ComponentActivity() {
                                             val checked = de.buchradar.app.domain.OfferCheck.statuses(
                                                 listOf(de.buchradar.app.domain.OfferCheck.Offer("momox", momox)) + bought.map { de.buchradar.app.domain.OfferCheck.Offer(it.source, it.priceCents) },
                                                 marks.filter { it.mark == de.buchradar.app.data.OfferMark.IGNORE }.map { it.source }.toSet(),
-                                                marks.filter { it.mark == de.buchradar.app.data.OfferMark.CONFIRM }.associate { it.source to it.priceCents },
-                                                booklookerByIsbn[book.isbn]?.takeIf { (it.offers ?: 0) > 0 }?.priceCents)
+                                                marks.filter { it.mark == de.buchradar.app.data.OfferMark.CONFIRM }.associate { it.source to it.priceCents })
                                             val planned = plan.assignments[book.id]?.buyer
                                             de.buchradar.app.domain.Elsewhere.note(momox, book.lastCheckedAt,
                                                 bought.filter { checked[it.source] == de.buchradar.app.domain.OfferCheck.Status.OK && (planned == null || it.source == planned) }
