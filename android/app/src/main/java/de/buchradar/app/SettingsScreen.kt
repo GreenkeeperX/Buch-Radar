@@ -41,7 +41,7 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit) {
+fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit, startAtSources: Boolean = false) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("buchradar_settings", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
@@ -91,7 +91,17 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                 Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
             }
         }) }) { padding ->
-            LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+            // Each page starts at its top (the diagnosis page used to open where the settings list had been scrolled).
+            val listState = remember(page) { androidx.compose.foundation.lazy.LazyListState() }
+            // Opened from "Weitere Quellen": jump to the sources section once it is composed.
+            if (startAtSources && page == "settings") LaunchedEffect(Unit) {
+                repeat(40) {
+                    listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "sources" }?.let { listState.scrollToItem(it.index); return@LaunchedEffect }
+                    val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@LaunchedEffect
+                    listState.scrollToItem(last); kotlinx.coroutines.delay(16)
+                }
+            }
+            LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp), state = listState, verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
                 item { message?.let { de.buchradar.app.ui.InfoBanner(it, onDismiss = { message = null }) } }
                 when(page) {
                     "settings" -> {
@@ -137,7 +147,7 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                             }
                             NavRow("Weitere Ankäufer vergleichen", detail, detailColor = color) { page = "buyers" }
                         }
-                        item { HorizontalDivider(); SourcesSummary(context) }
+                        item(key = "sources") { HorizontalDivider(); SourcesSummary(context, startOpen = startAtSources) }
                         item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Datensicherung") }
                         item { Text("Die Sicherung enthält deine Bücher und den Verkaufsstatus. Angebote werden nach dem Import neu geprüft.") }
                         item { OutlinedButton(onClick = { export.launch("buecher-radar.json") }, modifier = Modifier.fillMaxWidth().heightIn(min = ActionButtonHeight)) { Text("Bücherliste sichern") } }
@@ -250,8 +260,8 @@ private fun NavRow(label: String, detail: String? = null, detailColor: androidx.
 
 /** "Quellen: in Ordnung" / "Quellen: 1 Problem" with a dot; opens to one row per source in use. */
 @Composable
-private fun SourcesSummary(context: Context) {
-    var open by rememberSaveable { mutableStateOf(false) }
+private fun SourcesSummary(context: Context, startOpen: Boolean = false) {
+    var open by rememberSaveable { mutableStateOf(startOpen) }
     val states = SourceHealth.SOURCES.map { (id, name) -> Triple(id, name, SourceHealth.read(context, id)) }
     var ages by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var current by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
@@ -291,27 +301,32 @@ private fun SourceRow(id: String, name: String, state: SourceHealth.State, oldes
     var paused by remember(id) { mutableStateOf(de.buchradar.app.network.SourceGuard.pausedUntil(context, id).takeIf { it > System.currentTimeMillis() }) }
     val status = de.buchradar.app.ui.LocalStatusColors.current
     val format = remember { java.text.SimpleDateFormat("dd.MM. HH:mm", java.util.Locale.GERMANY) }
-    val (color, text) = when {
+    // Two calm lines: name (in the source's own colour) with a short status, then small grey details.
+    val (color, short) = when {
         state.attemptAt == null -> MaterialTheme.colorScheme.outline to "nicht genutzt"
-        state.failure == null -> status.success to "in Ordnung · ${format.format(java.util.Date(state.attemptAt))}"
-        else -> MaterialTheme.colorScheme.error to "${state.failure} · ${format.format(java.util.Date(state.attemptAt))}"
+        paused != null -> MaterialTheme.colorScheme.error to "pausiert bis ${format.format(java.util.Date(paused!!))}"
+        state.failure == null -> status.success to "in Ordnung"
+        else -> MaterialTheme.colorScheme.error to "Problem"
     }
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.size(12.dp).clip(androidx.compose.foundation.shape.CircleShape).background(color))
-        Column(Modifier.weight(1f)) {
-            Text(name, style = MaterialTheme.typography.bodyLarge)
-            Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (state.failure != null && state.successAt != null) Text("zuletzt erfolgreich ${format.format(java.util.Date(state.successAt))}",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            progress?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            oldest?.let { at ->
-                val days = ((System.currentTimeMillis() - at) / 86_400_000L).toInt()
-                Text("ältester Stand: " + when (days) { 0 -> "heute"; 1 -> "vor 1 Tag"; else -> "vor $days Tagen" },
-                    style = MaterialTheme.typography.bodyMedium, color = if (days > 3) de.buchradar.app.ui.LocalStatusColors.current.caution else MaterialTheme.colorScheme.onSurfaceVariant)
+    val days = oldest?.let { ((System.currentTimeMillis() - it) / 86_400_000L).toInt() }
+    val details = listOfNotNull(
+        progress,
+        days?.let { "ältester Stand " + when (it) { 0 -> "heute"; 1 -> "vor 1 Tag"; else -> "vor $it Tagen" } },
+        state.attemptAt?.let { "zuletzt " + format.format(java.util.Date(it)) })
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.padding(top = 7.dp).size(10.dp).clip(androidx.compose.foundation.shape.CircleShape).background(color))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    color = de.buchradar.app.ui.BuyerColors.of(id))
+                Text(short, style = MaterialTheme.typography.bodyMedium, color = color)
             }
-            paused?.let { until ->
-                Text("pausiert bis ${format.format(java.util.Date(until))}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (details.isNotEmpty()) Text(details.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
+                color = if ((days ?: 0) > 3) de.buchradar.app.ui.LocalStatusColors.current.caution else MaterialTheme.colorScheme.onSurfaceVariant)
+            state.failure?.let { Text(it + (state.successAt?.let { at -> " · zuletzt erfolgreich ${format.format(java.util.Date(at))}" } ?: ""),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            paused?.let { _ ->
                 // A block (captcha, IP lock) can be cleared by hand in the browser; the app takes nothing over from there.
                 de.buchradar.app.domain.ExternalLinks.home(id)?.let { url ->
                     var ask by remember { mutableStateOf(false) }

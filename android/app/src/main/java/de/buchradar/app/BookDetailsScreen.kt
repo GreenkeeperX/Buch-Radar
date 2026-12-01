@@ -185,7 +185,8 @@ fun BookDetailsScreen(
                         if (text != null) item { Text(text, style = MaterialTheme.typography.bodyMedium) }
                     }
                     bookbotRows.firstOrNull { it.isbn == book.isbn }?.let { row -> de.buchradar.app.network.Bookbot.detail(row.detail)?.let { line ->
-                        item { Text(uncertainAmounts(line), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        item { MarketplaceLine(line, "Bookbot", de.buchradar.app.domain.ExternalLinks.forSource("bookbot", "Bookbot", book.isbn, book.title, book.author)
+                            ?.let { l -> { linkTarget = l } }, "bookbot") }
                     } }
                     items(offers, key = { "offer_" + it.name }) { offer ->
                         BuyerOfferRow(offer, bestCents, onOpen = de.buchradar.app.domain.ExternalLinks.forSource(offer.source, offer.name.substringBefore(" (über"), book.isbn.ifBlank { null }, book.title, book.author)

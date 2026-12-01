@@ -13,7 +13,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.withStyle
@@ -108,13 +107,14 @@ fun BuyerOfferRow(offer: BuyerOffer, bestCents: Int?, onMark: ((String?) -> Unit
                 Text(amount, style = MaterialTheme.typography.titleMedium, color = color, fontWeight = FontWeight.SemiBold)
                 if (ratingWord.isNotEmpty()) Text(ratingWord, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (onOpen != null) Chevron()
         }
-        if (onMark != null) Box {
+        if (onMark != null || onOpen != null) Box {
             IconButton(onClick = { menu = true }) { Icon(androidx.compose.material.icons.Icons.Filled.MoreVert, contentDescription = "Optionen für ${offer.name}") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                if (unusual) DropdownMenuItem(text = { Text("Preis stimmt, berücksichtigen") }, onClick = { menu = false; onMark(de.buchradar.app.data.OfferMark.CONFIRM) })
-                if (ignored) DropdownMenuItem(text = { Text("Wieder berücksichtigen") }, onClick = { menu = false; onMark(null) })
+                // Tapping the row opens the page directly; the menu names it, so it can be found without guessing.
+                if (onOpen != null) DropdownMenuItem(text = { Text("Bei ${offer.name.substringBefore(" (über")} ansehen") }, onClick = { menu = false; onOpen() })
+                if (onMark != null) if (unusual) DropdownMenuItem(text = { Text("Preis stimmt, berücksichtigen") }, onClick = { menu = false; onMark(de.buchradar.app.data.OfferMark.CONFIRM) })
+                if (onMark != null) if (ignored) DropdownMenuItem(text = { Text("Wieder berücksichtigen") }, onClick = { menu = false; onMark(null) })
                 else DropdownMenuItem(text = { Text("Für dieses Buch ignorieren") }, onClick = { menu = false; onMark(de.buchradar.app.data.OfferMark.IGNORE) })
             }
         }
@@ -169,7 +169,13 @@ fun MarketplaceLine(text: String, name: String? = null, onOpen: (() -> Unit)? = 
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         source?.let { Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(de.buchradar.app.ui.BuyerColors.of(it))) }
         Text(styled, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        if (onOpen != null) Chevron()
+        if (onOpen != null) Box {
+            var menu by remember { mutableStateOf(false) }
+            IconButton(onClick = { menu = true }) { Icon(androidx.compose.material.icons.Icons.Filled.MoreVert, contentDescription = "Optionen für ${name ?: "die Quelle"}") }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("Bei ${name ?: "der Quelle"} ansehen") }, onClick = { menu = false; onOpen() })
+            }
+        }
     }
 }
 
@@ -188,11 +194,7 @@ fun uncertainAmounts(text: String): androidx.compose.ui.text.AnnotatedString {
     }
 }
 
-/** Rows that open a source's page: ripple on press and a grey chevron at the end, as in settings lists. */
+/** Rows that open a source's page: ripple on press; the ⋮ menu names the same action. */
 @Composable
 private fun Modifier.pressable(label: String, onClick: () -> Unit): Modifier =
     clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = label, onClick = onClick)
-
-@Composable
-private fun Chevron() = Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-    modifier = Modifier.clearAndSetSemantics {})

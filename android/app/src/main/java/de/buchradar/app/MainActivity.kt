@@ -441,7 +441,7 @@ class MainActivity : ComponentActivity() {
                 BackHandler(enabled = !scannerOpen && (shelfResults != null || coverCandidates.isNotEmpty())) { closeShelfReview(); closeCandidates() }
 
                 if (settingsOpen) {
-                    SettingsScreen(themeMode, { themeMode = it }, { settingsOpen = false })
+                    SettingsScreen(themeMode, { themeMode = it }, { settingsOpen = false; session.settingsAtSources.value = false }, session.settingsAtSources.value)
                     return@BuchRadarTheme
                 }
                 if (saleOpen) {
@@ -838,7 +838,7 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                     if (!showSoldBooks && !selectionMode && eligible.isNotEmpty()) NotYetAsked(
-                                        eligible.mapNotNull { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it.isbn) }.distinct().size) { settingsOpen = true }
+                                        eligible.mapNotNull { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it.isbn) }.distinct().size) { session.settingsAtSources.value = true; settingsOpen = true }
                                     // Filter and sorting as two choice buttons on one line (wrapping only at large fonts);
                                     // the chips took two rows and made the header restless.
                                     if (!selectionMode && (if (showSoldBooks) soldBooks else books).isNotEmpty()) FlowRow(
