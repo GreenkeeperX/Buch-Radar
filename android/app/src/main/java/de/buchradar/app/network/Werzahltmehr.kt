@@ -76,7 +76,9 @@ object WerzahltmehrSource {
 
     fun pausedUntil(context: Context) = SourceGuard.pausedUntil(context, ID)
 
-    private suspend fun call(context: Context, request: Request): String {
+    @Volatile private var step = ""
+
+    private suspend fun call(context: Context, request: Request, client: OkHttpClient = this.client): String {
         val wait = limiter.waitMillis(System.currentTimeMillis())
         if (wait > 0) delay(wait)
         limiter.record(System.currentTimeMillis())
@@ -85,7 +87,7 @@ object WerzahltmehrSource {
         } catch (error: IOException) {
             throw SourceGuard.fail(context, ID, SourceBackoff.Kind.TRANSIENT, SourceHealth.kind(error))
         }
-        if (code !in 200..299) throw SourceGuard.fail(context, ID, SourceGuard.kindOfHttp(code), SourceHealth.kindOfHttp(code), retry)
+        if (code !in 200..299) throw SourceGuard.fail(context, ID, SourceGuard.kindOfHttp(code), SourceHealth.kindOfHttp(code) + " ($step)", retry)
         if (BuyerParsers.looksBlocked(text)) throw SourceGuard.fail(context, ID, SourceBackoff.Kind.ACCESS, "keine Daten (Sperrseite oder Captcha)")
         return text
     }
@@ -97,31 +99,45 @@ object WerzahltmehrSource {
     /** Offers per ISBN for up to [isbns]; null when paused. One session per run, a few seconds between ISBNs. */
     suspend fun offers(context: Context, isbns: List<String>): Map<String, List<WerzahltmehrParse.Offer>>? {
         if (System.currentTimeMillis() < pausedUntil(context)) return null
+        // The socket server keeps sessions sticky through cookies; they live only for this run, like a browser tab.
+        val jar = object : okhttp3.CookieJar {
+            private val cookies = mutableListOf<okhttp3.Cookie>()
+            override fun saveFromResponse(url: okhttp3.HttpUrl, cookies: List<okhttp3.Cookie>) { this.cookies.removeAll { c -> cookies.any { it.name == c.name } }; this.cookies += cookies }
+            override fun loadForRequest(url: okhttp3.HttpUrl) = cookies.filter { it.matches(url) }
+        }
+        val session = this.client.newBuilder().cookieJar(jar).build()
+        suspend fun call(context: Context, request: Request) = call(context, request, session)
+        step = "Seite"
         val (token, server) = WerzahltmehrParse.pageConfig(call(context, get(PAGE)))
             ?: throw SourceGuard.fail(context, ID, SourceBackoff.Kind.FORMAT, "Seitenschlüssel nicht gefunden")
         val base = server.trimEnd('/') + "/socket.io/?EIO=4&transport=polling"
+        step = "Verbindung"
         val sid = WerzahltmehrParse.handshakeSid(call(context, get(base)))
             ?: throw SourceGuard.fail(context, ID, SourceBackoff.Kind.FORMAT, "keine Socket-Sitzung")
         val poll = "$base&sid=$sid"
         val auth = "40" + org.json.JSONObject().put("auth_token", token).toString()
+        step = "Anmeldung"
         call(context, post(poll, auth, "text/plain;charset=UTF-8"))
-        var session: String? = null
+        step = "Abholen"
+        var sessionId: String? = null
         val out = mutableMapOf<String, List<WerzahltmehrParse.Offer>>()
         suspend fun drain(): Map<String, List<WerzahltmehrParse.Offer>> {
             val found = mutableMapOf<String, List<WerzahltmehrParse.Offer>>()
             for (packet in WerzahltmehrParse.packets(call(context, get(poll)))) {
                 if (packet == "2") call(context, post(poll, "3", "text/plain;charset=UTF-8"))
                 val (name, data) = WerzahltmehrParse.event(packet) ?: continue
-                if (name == "session") session = WerzahltmehrParse.sessionId(data)
+                if (name == "session") sessionId = WerzahltmehrParse.sessionId(data)
                 if (name == "results") found += WerzahltmehrParse.results(data)
             }
             return found
         }
-        repeat(3) { if (session == null) drain() }
-        val id = session ?: throw SourceGuard.fail(context, ID, SourceBackoff.Kind.FORMAT, "keine Sitzungsnummer")
+        repeat(3) { if (sessionId == null) drain() }
+        val id = sessionId ?: throw SourceGuard.fail(context, ID, SourceBackoff.Kind.FORMAT, "keine Sitzungsnummer")
         for (isbn in isbns) {
             val body = org.json.JSONObject().put("messageId", id).put("identifiers", org.json.JSONArray().put(isbn)).toString()
+            step = "Preisanfrage"
             call(context, post(CRAWL, body, "application/json"))
+            step = "Abholen"
             val deadline = System.currentTimeMillis() + 40_000L
             while (isbn !in out && System.currentTimeMillis() < deadline) out += drain()
             if (isbn !in out) out[isbn] = emptyList()
