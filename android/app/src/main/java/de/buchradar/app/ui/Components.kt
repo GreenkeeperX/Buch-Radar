@@ -131,14 +131,14 @@ fun MomoxStatusPill(book: BookEntity, modifier: Modifier = Modifier) {
     }
     val error = book.isbn.isNotBlank() && book.momoxStatus == "ERROR"
     val label = when {
-        book.isbn.isBlank() -> "Ohne ISBN nicht prüfbar"
+        book.isbn.isBlank() -> de.buchradar.app.domain.BookListQuery.NO_ISBN_HINT
         book.momoxStatus == "NOT_AVAILABLE" -> "Kein Ankauf"
         error -> "Prüfung fehlgeschlagen"
         book.lastCheckedAt == null -> "Noch nicht geprüft"
         else -> "Bei Momox unbekannt"
     }
     val color = if (error) scheme.error else scheme.onSurfaceVariant
-    Row(modifier.semantics(mergeDescendants = true) { contentDescription = "Momox: $label" }, verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.semantics(mergeDescendants = true) { contentDescription = if (book.isbn.isBlank()) label else "Momox: $label" }, verticalAlignment = Alignment.CenterVertically) {
         Icon(if (error) Icons.Filled.Warning else Icons.Outlined.Info, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
         Text(label, Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelLarge, color = color, maxLines = 1)
     }

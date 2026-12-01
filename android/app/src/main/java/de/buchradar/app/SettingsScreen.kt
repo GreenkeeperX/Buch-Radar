@@ -53,6 +53,7 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
     var log by remember { mutableStateOf(AppLog.read(context)) }
     var message by remember { mutableStateOf<String?>(null) }
     var importing by remember { mutableStateOf<List<BookEntity>?>(null) }
+    var importingMarks by remember { mutableStateOf<List<OfferMark>>(emptyList()) }
     var importBusy by remember { mutableStateOf(false) }
     var clearLog by remember { mutableStateOf(false) }
     var logErrorsOnly by remember { mutableStateOf(false) }
@@ -69,8 +70,9 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
     }
     val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
-            val result = catchingOperation { BookTransfer.preview(context, uri) }
-            importing = result.getOrNull()
+            val result = catchingOperation { BookTransfer.previewWithMarks(context, uri) }
+            importing = result.getOrNull()?.first
+            importingMarks = result.getOrNull()?.second.orEmpty()
             if (result.isFailure) message = result.exceptionOrNull()?.message ?: "Sicherung nicht lesbar."
         }
     }
@@ -93,27 +95,11 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                 item { message?.let { de.buchradar.app.ui.InfoBanner(it, onDismiss = { message = null }) } }
                 when(page) {
                     "settings" -> {
-                        item { de.buchradar.app.ui.SectionTitle("Darstellung") }
-                        item {
-                            // Three options are all visible at once instead of hidden in a menu.
-                            val options = listOf("system" to "System", "light" to "Hell", "dark" to "Dunkel")
-                            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                                options.forEachIndexed { index, (key, label) ->
-                                    SegmentedButton(modifier = Modifier.heightIn(min = ActionButtonHeight), selected = (theme.takeIf { it == "light" || it == "dark" } ?: "system") == key,
-                                        onClick = { onTheme(key); prefs.edit().putString("theme", key).apply() },
-                                        shape = SegmentedButtonDefaults.itemShape(index, options.size)) { Text(label) }
-                                }
-                            }
-                        }
-                        item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Automatische Prüfung") }
+                        item { de.buchradar.app.ui.SectionTitle("Automatische Prüfung") }
                         item { SwitchRow("Regelmäßig Momox prüfen", automatic) { automatic = it; prefs.edit().putBoolean("auto_check", it).apply(); MomoxWorkScheduler.configure(context, it, days) } }
                         if (automatic) {
                             item { ChoiceMenu(if(days == 1) "Täglich" else "Wöchentlich", listOf("1" to "Täglich", "7" to "Wöchentlich")) { days = it.toInt(); prefs.edit().putInt("auto_check_days", days).apply(); MomoxWorkScheduler.configure(context, true, days) } }
                             item { Text("Android startet die Prüfung bei verfügbarer Verbindung. Der genaue Zeitpunkt kann variieren.", style = MaterialTheme.typography.bodyMedium) }
-                        }
-                        item {
-                            val on = de.buchradar.app.network.Buyers.all.count { prefs.getBoolean(it.prefKey, false) }
-                            NavRow("Weitere Ankäufer vergleichen", "$on von ${de.buchradar.app.network.Buyers.all.size} eingeschaltet") { page = "buyers" }
                         }
                         item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Benachrichtigungen") }
                         item { SwitchRow("Melden, wenn neue Bücher ankaufbar sind oder die Schwelle erreicht ist", notifications) { enabled ->
@@ -126,11 +112,37 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                             if (!automatic) item { Text("Für automatische Meldungen auch die regelmäßige Prüfung einschalten.") }
                             if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) item { Text("Android blockiert Benachrichtigungen für diese App.", color = MaterialTheme.colorScheme.error) }
                         }
+                        item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Ankäufer") }
+                        item {
+                            val on = de.buchradar.app.network.Buyers.all.count { prefs.getBoolean(it.prefKey, false) }
+                            val all = de.buchradar.app.network.Buyers.all.size
+                            val status = de.buchradar.app.ui.LocalStatusColors.current
+                            // All on green, some amber, none grey "aus" (not red: switching off is no error).
+                            val (detail, color) = when (on) {
+                                0 -> "aus" to MaterialTheme.colorScheme.onSurfaceVariant
+                                all -> "alle $all eingeschaltet" to status.success
+                                else -> "$on von $all eingeschaltet" to status.caution
+                            }
+                            NavRow("Weitere Ankäufer vergleichen", detail, detailColor = color) { page = "buyers" }
+                        }
+                        item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Darstellung") }
+                        item {
+                            // Three options are all visible at once instead of hidden in a menu.
+                            val options = listOf("system" to "System", "light" to "Hell", "dark" to "Dunkel")
+                            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                                options.forEachIndexed { index, (key, label) ->
+                                    SegmentedButton(modifier = Modifier.heightIn(min = ActionButtonHeight), selected = (theme.takeIf { it == "light" || it == "dark" } ?: "system") == key,
+                                        onClick = { onTheme(key); prefs.edit().putString("theme", key).apply() },
+                                        shape = SegmentedButtonDefaults.itemShape(index, options.size)) { Text(label) }
+                                }
+                            }
+                        }
+                        item { HorizontalDivider(); SourcesSummary(context) }
                         item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Datensicherung") }
                         item { Text("Die Sicherung enthält deine Bücher und den Verkaufsstatus. Angebote werden nach dem Import neu geprüft.") }
                         item { OutlinedButton(onClick = { export.launch("buecher-radar.json") }, modifier = Modifier.fillMaxWidth().heightIn(min = ActionButtonHeight)) { Text("Bücherliste sichern") } }
                         item { OutlinedButton(onClick = { import.launch(arrayOf("application/json", "text/plain")) }, modifier = Modifier.fillMaxWidth().heightIn(min = ActionButtonHeight)) { Text("Sicherung importieren") } }
-                        item { HorizontalDivider(); SourcesSummary(context) }
+                        item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Technik und Hilfe") }
                         item { NavRow("Diagnose und Protokoll") { log = AppLog.read(context); page = "log" } }
                         item { NavRow("Datenschutz und Datenquellen") { page = "privacy" } }
                         item { Text("Bücher-Radar ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", Modifier.padding(top = 8.dp, bottom = 24.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -145,9 +157,7 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                         }
                     }
                     "log" -> {
-                        item { de.buchradar.app.ui.SectionTitle("Quellen") }
-                        items(SourceHealth.SOURCES, key = { "src_" + it.first }) { (id, name) -> SourceRow(id, name, SourceHealth.read(context, id)) }
-                        item { HorizontalDivider(); NavRow("Zugänge", "${de.buchradar.app.access.Access.entries.count { de.buchradar.app.access.AccessKeys.origin(it) != de.buchradar.app.access.AccessOrigin.NONE }} von ${de.buchradar.app.access.Access.entries.size} eingerichtet") { page = "access" } }
+                        item { NavRow("Zugänge", "${de.buchradar.app.access.Access.entries.count { de.buchradar.app.access.AccessKeys.origin(it) != de.buchradar.app.access.AccessOrigin.NONE }} von ${de.buchradar.app.access.Access.entries.size} eingerichtet") { page = "access" } }
                         item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Protokoll"); Text("Lokal, ohne Kameraaufnahmen und ohne Zugangswerte. Vor dem Weitergeben prüfen.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(selected = !logErrorsOnly, onClick = { logErrorsOnly = false }, label = { Text("Alle") }, modifier = Modifier.heightIn(min = 40.dp))
@@ -192,7 +202,7 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
         importing?.let { rows -> AlertDialog(onDismissRequest = { importing = null }, title = { Text("${rows.size} Bücher importieren?") }, text = { Text("Vorhandene ISBNs bleiben unverändert. Neue Bücher werden ergänzt; Ankaufspreise anschließend neu prüfen.") }, confirmButton = {
             TextButton(enabled = !importBusy, onClick = { importBusy = true; scope.launch {
                 val db = BuchRadarDatabase.get(context)
-                val result = catchingOperation { db.withTransaction { rows.count { db.bookDao().insert(it) != -1L } } }
+                val result = catchingOperation { db.withTransaction { rows.count { db.bookDao().insert(it) != -1L }.also { importingMarks.forEach { m -> db.bookDao().setOfferMark(m) } } } }
                 message = result.fold({ "$it Bücher ergänzt." }, { "Import fehlgeschlagen; es wurden keine Bücher verändert." }); importing = null; importBusy = false
             } }) { Text("Importieren") }
         }, dismissButton = { TextButton(onClick = { importing = null }) { Text("Abbrechen") } }) }
@@ -226,12 +236,13 @@ private fun ChoiceMenu(label: String, choices: List<Pair<String, String>>, onCha
 }
 
 @Composable
-private fun NavRow(label: String, detail: String? = null, onClick: () -> Unit) {
+private fun NavRow(label: String, detail: String? = null, detailColor: androidx.compose.ui.graphics.Color? = null, onClick: () -> Unit) {
     // Aligned with section titles and body text (no extra ListItem inset).
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
             Text(label, style = MaterialTheme.typography.bodyLarge)
-            detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = detailColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = if (detailColor != null) androidx.compose.ui.text.font.FontWeight.SemiBold else null) }
         }
         Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
     }

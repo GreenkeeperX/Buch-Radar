@@ -217,6 +217,14 @@ interface BookDao {
     fun observeLatest(source: String): Flow<List<CheckHistory>>
     @Query("SELECT * FROM check_history WHERE source = :source AND id IN (SELECT MAX(id) FROM check_history WHERE source = :source GROUP BY isbn)")
     suspend fun latest(source: String): List<CheckHistory>
+    @Query("SELECT * FROM offer_marks")
+    fun observeOfferMarks(): Flow<List<OfferMark>>
+    @Query("SELECT * FROM offer_marks")
+    suspend fun offerMarks(): List<OfferMark>
+    @androidx.room.Upsert
+    suspend fun setOfferMark(mark: OfferMark)
+    @Query("DELETE FROM offer_marks WHERE isbn = :isbn AND source = :source")
+    suspend fun clearOfferMark(isbn: String, source: String)
     /** Full stored history of one ISBN for several sources, oldest first (price chart). */
     @Query("SELECT * FROM check_history WHERE isbn = :isbn AND source IN (:sources) ORDER BY checkedAt")
     fun observeHistoryOf(isbn: String, sources: List<String>): Flow<List<CheckHistory>>

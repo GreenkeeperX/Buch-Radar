@@ -45,7 +45,7 @@ object MomoxNotificationRules {
         // Disappearing books and price changes update the state silently, so a book that returns counts as new.
         val next = State(knownIsbns = isbns, aboveThreshold = above, failStreak = 0, errorReported = false, lastSuccessAt = now)
         if (!settings.enabled || !settings.permitted || (newOnes.isEmpty() && !crossed)) return Decision(null, next)
-        val total = "Momox nimmt jetzt ${books(available.size)} für zusammen ${NumberFormat.getCurrencyInstance(Locale.GERMANY).format(value / 100.0)}."
+        val total = "Momox kauft jetzt ${books(available.size)} für zusammen ${NumberFormat.getCurrencyInstance(Locale.GERMANY).format(value / 100.0)} an."
         val text = if (newOnes.isEmpty()) total else "${books(newOnes.size)} neu ankaufbar. $total"
         return Decision(Notice("Bücher-Radar: Momox kauft an", text, error = false), next)
     }

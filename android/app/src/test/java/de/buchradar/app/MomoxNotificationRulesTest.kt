@@ -25,7 +25,7 @@ class MomoxNotificationRulesTest {
     @Test fun newlyAcceptedBooksReport() {
         val notice = decide(listOf(a, b)).notice!!
         assertEquals("Bücher-Radar: Momox kauft an", notice.title)
-        assertEquals("2 Bücher neu ankaufbar. Momox nimmt jetzt 2 Bücher für zusammen 12,50 €.", notice.text.replace(' ', ' '))
+        assertEquals("2 Bücher neu ankaufbar. Momox kauft jetzt 2 Bücher für zusammen 12,50 € an.", notice.text.replace(' ', ' '))
     }
     @Test fun oneNewBookIsSingular() {
         val notice = decide(listOf(a, b), State(knownIsbns = setOf(a.isbn))).notice!!
@@ -42,7 +42,7 @@ class MomoxNotificationRulesTest {
     @Test fun thresholdReachedFirstTimeReports() {
         val settings = on.copy(thresholdOn = true, thresholdCents = 1_500)
         val notice = decide(listOf(a, b, c), State(knownIsbns = setOf(a.isbn, b.isbn, c.isbn), aboveThreshold = false), settings).notice!!
-        assertTrue(notice.text, notice.text.startsWith("Momox nimmt jetzt 3 Bücher"))
+        assertTrue(notice.text, notice.text.startsWith("Momox kauft jetzt 3 Bücher"))
     }
     @Test fun thresholdAlreadyReachedIsSilent() {
         val settings = on.copy(thresholdOn = true, thresholdCents = 1_000)

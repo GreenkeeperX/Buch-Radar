@@ -67,7 +67,8 @@ fun BookDetailsScreen(
     }
     val booklookerRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER).collectAsState(initial = emptyList())
     val booklookerRow = booklookerRows.firstOrNull { book.isbn.isNotBlank() && it.isbn == book.isbn && it.status != "INVALID" }
-    val buyerHistory by dao.observeHistoryOf(book.isbn, de.buchradar.app.network.Buyers.sourceIds).collectAsState(initial = emptyList())
+    val offerMarks by dao.observeOfferMarks().collectAsState(initial = emptyList())
+    val buyerHistory by dao.observeHistoryOf(book.isbn, de.buchradar.app.network.Buyers.sourceIds + de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER).collectAsState(initial = emptyList())
     val buyerRows by dao.observeLatestOf(de.buchradar.app.network.Buyers.sourceIds).collectAsState(initial = emptyList())
     val bookBuyerRows = buyerRows.filter { book.isbn.isNotBlank() && it.isbn == book.isbn }
         .sortedWith(compareByDescending<de.buchradar.app.data.CheckHistory> { it.priceCents ?: -1 }.thenBy { it.source })
@@ -112,7 +113,6 @@ fun BookDetailsScreen(
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(book.title ?: "Unbekannter Titel", style = MaterialTheme.typography.headlineSmall)
                             book.author?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = scheme.onSurfaceVariant) }
-                            if (book.isbn.isBlank()) Text(de.buchradar.app.domain.BookListQuery.NO_ISBN_HINT, style = MaterialTheme.typography.bodyLarge)
                             book.publicationYear?.let { Text("Erscheinungsjahr $it", style = MaterialTheme.typography.bodyMedium) }
                             MomoxStatusPill(book)
                             book.lastCheckedAt?.let { Text("Stand ${formatDateTime(it)}", style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant) }
@@ -128,17 +128,32 @@ fun BookDetailsScreen(
                 }
                 // Buyers: summary of the best confirmed price, then one line per buyer sorted by amount (traffic-light colours).
                 if (book.isbn.isNotBlank() && book.soldAt == null) {
-                    val momoxOffer = BuyerOffer("Momox", de.buchradar.app.domain.BookListQuery.offeredCents(book), book.lastCheckedAt, null)
+                    val momoxOffer = BuyerOffer("Momox", de.buchradar.app.domain.BookListQuery.offeredCents(book), book.lastCheckedAt, null, source = "momox")
+                    val marks = offerMarks.filter { it.isbn == book.isbn }
+                    val statuses = de.buchradar.app.domain.OfferCheck.statuses(
+                        listOf(de.buchradar.app.domain.OfferCheck.Offer("momox", momoxOffer.cents)) +
+                            bookBuyerRows.map { de.buchradar.app.domain.OfferCheck.Offer(it.source, it.priceCents.takeIf { _ -> it.status == "BUYS" }) },
+                        marks.filter { it.mark == de.buchradar.app.data.OfferMark.IGNORE }.map { it.source }.toSet(),
+                        marks.filter { it.mark == de.buchradar.app.data.OfferMark.CONFIRM }.associate { it.source to it.priceCents },
+                        booklookerRow?.takeIf { (it.offers ?: 0) > 0 }?.priceCents)
                     val others = bookBuyerRows.map { row ->
                         BuyerOffer(row.buyer ?: de.buchradar.app.network.Buyers.label(row.source), row.priceCents.takeIf { row.status == "BUYS" },
-                            row.seenAt, BooklookerRefresh.minCents(context, row.source), unknown = row.status == "UNKNOWN")
+                            row.seenAt, BooklookerRefresh.minCents(context, row.source), unknown = row.status == "UNKNOWN",
+                            source = row.source, check = statuses[row.source] ?: de.buchradar.app.domain.OfferCheck.Status.OK)
                     }
                     val offers = (listOf(momoxOffer) + others).sortedWith(
                         compareByDescending<BuyerOffer> { it.cents ?: -1 }.thenBy { it.unknown }.thenBy { it.at == null })
-                    val bestCents = offers.mapNotNull { it.cents }.filter { it > 0 }.maxOrNull()
+                    val bestCents = offers.filter { it.check == de.buchradar.app.domain.OfferCheck.Status.OK }.mapNotNull { it.cents }.filter { it > 0 }.maxOrNull()
                     item { HorizontalDivider(); SectionTitle("Ankäufer") }
                     item { OfferSummary(offers) }
-                    items(offers, key = { "offer_" + it.name }) { BuyerOfferRow(it, bestCents) }
+                    items(offers, key = { "offer_" + it.name }) { offer ->
+                        BuyerOfferRow(offer, bestCents, onMark = if (offer.source == "momox") null else { mark ->
+                            scope.launch {
+                                if (mark == null) dao.clearOfferMark(book.isbn, offer.source)
+                                else dao.setOfferMark(de.buchradar.app.data.OfferMark(book.isbn, offer.source, mark, offer.cents))
+                            }
+                        })
+                    }
                 }
                 // Marketplaces: asking prices of other sellers, never a confirmed sale.
                 val booklookerLine = booklookerRow?.let { row ->
@@ -197,7 +212,7 @@ fun BookDetailsScreen(
                 de.buchradar.app.domain.BestPrice.of(history, de.buchradar.app.domain.BookListQuery.offeredCents(book))?.let { best ->
                     item { BestPriceMark(best, long = true) }
                 }
-                if (history.isNotEmpty()) item { PriceChart(history, buyerHistory) }
+                if (history.isNotEmpty()) item { PriceChart(priceSeries(history, buyerHistory)) }
                 if (history.isEmpty()) item { Text("Noch kein gespeicherter Verlauf. Neue Prüfungen erscheinen hier.", color = scheme.onSurfaceVariant) }
                 // Equal results in a row are one line; only the latest few unless the whole history is opened.
                 val groups = de.buchradar.app.domain.HistoryGroups.of(history.map { de.buchradar.app.domain.HistoryGroups.Span(it.status, it.priceCents, it.checkedAt, it.seenAt, it.error) })

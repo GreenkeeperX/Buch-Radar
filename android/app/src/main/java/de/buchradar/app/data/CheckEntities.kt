@@ -54,3 +54,13 @@ data class CheckRun(
     val finishedAt: Long? = null,
     val notify: Boolean = false
 )
+
+
+/**
+ * The user's decision about one buyer's offer for one book: [IGNORE] keeps it out of every best price, hint and
+ * plan; [CONFIRM] accepts an unusually high offer of exactly [priceCents].
+ */
+@Entity(tableName = "offer_marks", primaryKeys = ["isbn", "source"])
+data class OfferMark(val isbn: String, val source: String, val mark: String, val priceCents: Int? = null) {
+    companion object { const val IGNORE = "IGNORE"; const val CONFIRM = "CONFIRM" }
+}

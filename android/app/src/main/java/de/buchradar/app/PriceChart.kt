@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package de.buchradar.app
 
 import androidx.compose.foundation.Canvas
@@ -5,6 +6,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -13,6 +16,8 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import de.buchradar.app.data.CheckHistory
 import de.buchradar.app.ui.LocalStatusColors
 import java.text.SimpleDateFormat
@@ -40,56 +45,79 @@ object PriceSteps {
     }
 }
 
+/** One line of the chart: [dashed] for marketplace asking prices. */
+data class PriceSeries(val id: String, val label: String, val points: List<PriceSteps.Point>, val dashed: Boolean)
+
+/** Series per source from stored rows: Momox, each cash buyer, booklooker (cheapest used asking price). */
+fun priceSeries(momoxRows: List<CheckHistory>, otherRows: List<CheckHistory>): List<PriceSeries> {
+    val momox = PriceSeries("momox", "Momox", PriceSteps.momox(momoxRows), dashed = false)
+    val others = otherRows.groupBy { it.source }.map { (source, rows) ->
+        val market = source == CheckHistory.SOURCE_BOOKLOOKER
+        val points = rows.filter { it.status != "ERROR" && it.status != "UNKNOWN" && it.status != "INVALID" }.sortedBy { it.checkedAt }.flatMap { row ->
+            val cents = if (market) (if ((row.offers ?: 0) > 0) row.priceCents ?: 0 else 0) else if (row.status == "BUYS") row.priceCents ?: 0 else 0
+            listOfNotNull(PriceSteps.Point(row.checkedAt, cents), row.confirmedAt?.let { PriceSteps.Point(it, cents) })
+        }
+        PriceSeries(source, if (market) "booklooker" else de.buchradar.app.network.Buyers.label(source), points, dashed = market)
+    }.sortedBy { it.label }
+    return listOf(momox) + others
+}
+
 /**
- * Small step chart of the Momox price, with the best price marked, and the best other buyer as dashed line.
- * Only drawn with at least two points in time.
+ * Step chart of every source over time (buyers solid, marketplaces dashed) with the highest Momox price marked.
+ * Chips below switch lines on and off; that is only a view, the best price elsewhere does not depend on it.
  */
 @Composable
-fun PriceChart(momoxRows: List<CheckHistory>, buyerRows: List<CheckHistory>) {
-    val momox = PriceSteps.momox(momoxRows)
-    if (momox.map { it.at }.distinct().size < 2) return
-    val other = PriceSteps.bestOther(buyerRows)
+fun PriceChart(series: List<PriceSeries>) {
+    val withData = series.filter { it.points.isNotEmpty() }
+    if (withData.flatMap { it.points }.map { it.at }.distinct().size < 2) return
+    var hidden by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(setOf<String>()) }
+    val palette = listOf(MaterialTheme.colorScheme.primary, LocalStatusColors.current.success, Color(0xFF7E57C2), Color(0xFFD84315),
+        Color(0xFF0288D1), Color(0xFF6D4C41), LocalStatusColors.current.caution)
+    val colors = withData.mapIndexed { i, s -> s.id to palette[i % palette.size] }.toMap()
+    val visible = withData.filter { it.id !in hidden }
+    val all = withData.flatMap { it.points }
     val now = System.currentTimeMillis()
-    val start = (momox + other).minOf { it.at }
-    val maxCents = maxOf(1, (momox + other).maxOf { it.cents })
-    val best = momox.maxByOrNull { it.cents }?.takeIf { it.cents > 0 }
-    val lineColor = MaterialTheme.colorScheme.primary
-    val otherColor = LocalStatusColors.current.success
+    val start = all.minOf { it.at }
+    val maxCents = maxOf(1, all.maxOf { it.cents })
+    val best = withData.firstOrNull { it.id == "momox" }?.points?.maxByOrNull { it.cents }?.takeIf { it.cents > 0 }
     val gold = LocalStatusColors.current.caution
     val grid = MaterialTheme.colorScheme.outlineVariant
     val day = SimpleDateFormat("dd.MM.", Locale.GERMANY)
     val euro: (Int) -> String = { de.buchradar.app.network.Booklooker.euro(it) }
-    val summary = "Preisverlauf Momox seit ${day.format(Date(start))}" + (best?.let { ", höchster Preis ${euro(it.cents)} am ${day.format(Date(it.at))}" } ?: "")
-    Column(Modifier.fillMaxWidth().semantics { contentDescription = summary }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(euro(maxCents), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Canvas(Modifier.fillMaxWidth().height(120.dp)) {
+    val summary = "Preisverlauf seit ${day.format(Date(start))}: " + visible.joinToString { it.label } +
+        (best?.let { ". Höchster Momox-Preis ${euro(it.cents)} am ${day.format(Date(it.at))}" } ?: "")
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(euro(maxCents), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Canvas(Modifier.fillMaxWidth().height(140.dp).semantics { contentDescription = summary }) {
             fun x(at: Long) = if (now == start) 0f else (at - start).toFloat() / (now - start) * size.width
             fun y(cents: Int) = size.height - cents.toFloat() / maxCents * size.height * 0.9f
             drawLine(grid, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 2f)
-            drawLine(grid, Offset(0f, y(maxCents)), Offset(size.width, y(maxCents)), strokeWidth = 1f,
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
-            fun steps(points: List<PriceSteps.Point>, color: Color, dashed: Boolean) {
-                if (points.isEmpty()) return
-                val effect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(14f, 10f)) else null
-                points.zipWithNext().forEach { (a, b) ->
+            drawLine(grid, Offset(0f, y(maxCents)), Offset(size.width, y(maxCents)), strokeWidth = 1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
+            visible.forEach { s ->
+                val color = colors.getValue(s.id)
+                val effect = if (s.dashed) PathEffect.dashPathEffect(floatArrayOf(14f, 10f)) else null
+                s.points.zipWithNext().forEach { (a, b) ->
                     drawLine(color, Offset(x(a.at), y(a.cents)), Offset(x(b.at), y(a.cents)), strokeWidth = 5f, pathEffect = effect)
                     drawLine(color, Offset(x(b.at), y(a.cents)), Offset(x(b.at), y(b.cents)), strokeWidth = 5f, pathEffect = effect)
                 }
-                val last = points.last()
+                val last = s.points.last()
                 drawLine(color, Offset(x(last.at), y(last.cents)), Offset(size.width, y(last.cents)), strokeWidth = 5f, pathEffect = effect)
             }
-            steps(other, otherColor, dashed = true)
-            steps(momox, lineColor, dashed = false)
-            best?.let { drawCircle(gold, radius = 10f, center = Offset(x(it.at), y(it.cents))) }
+            if ("momox" !in hidden) best?.let { drawCircle(gold, radius = 10f, center = Offset(x(it.at), y(it.cents))) }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(day.format(Date(start)), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("heute", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Text("Durchgezogen: Momox" + (if (other.isNotEmpty()) " · gestrichelt: bester anderer Ankäufer" else "") +
-            (best?.let { " · Punkt: höchster Preis ${euro(it.cents)} am ${day.format(Date(it.at))}" } ?: ""),
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            withData.forEach { s ->
+                val on = s.id !in hidden
+                androidx.compose.material3.FilterChip(selected = on, onClick = { hidden = if (on) hidden + s.id else hidden - s.id },
+                    label = { Text(if (s.dashed) "${s.label} (Angebote)" else s.label) }, modifier = Modifier.heightIn(min = 40.dp),
+                    leadingIcon = { Box(Modifier.size(12.dp).clip(androidx.compose.foundation.shape.CircleShape).background(colors.getValue(s.id))) })
+            }
+        }
+        best?.let { Text("Punkt: höchster Momox-Preis ${euro(it.cents)} am ${day.format(Date(it.at))}. Gestrichelt: Angebotspreise.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }

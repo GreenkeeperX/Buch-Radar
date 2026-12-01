@@ -1,5 +1,6 @@
 package de.buchradar.app
 
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -13,14 +14,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import de.buchradar.app.domain.OfferCheck
 import de.buchradar.app.domain.OfferRating
+import androidx.compose.runtime.*
 import de.buchradar.app.ui.LocalStatusColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /** One buyer's answer for this book; [cents] null = does not buy, [unknown] = buyer does not know the ISBN. */
-data class BuyerOffer(val name: String, val cents: Int?, val at: Long?, val minCents: Int?, val unknown: Boolean = false)
+data class BuyerOffer(val name: String, val cents: Int?, val at: Long?, val minCents: Int?, val unknown: Boolean = false,
+                      val source: String = "", val check: OfferCheck.Status = OfferCheck.Status.OK)
 
 private fun stand(at: Long) = SimpleDateFormat("dd.MM. HH:mm", Locale.GERMANY).format(Date(at))
 private fun euro(cents: Int) = de.buchradar.app.network.Booklooker.euro(cents)
@@ -39,7 +43,7 @@ private fun levelColor(level: OfferRating.Level?): Color {
 /** Summary card: best confirmed buy-back price and who pays it. */
 @Composable
 fun OfferSummary(offers: List<BuyerOffer>) {
-    val best = offers.filter { (it.cents ?: 0) > 0 }.maxByOrNull { it.cents!! }
+    val best = offers.filter { (it.cents ?: 0) > 0 && it.check == OfferCheck.Status.OK }.maxByOrNull { it.cents!! }
     val status = LocalStatusColors.current
     Surface(color = if (best != null) status.successContainer else status.neutralContainer, shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth()) {
@@ -57,29 +61,48 @@ fun OfferSummary(offers: List<BuyerOffer>) {
     }
 }
 
-/** One line per buyer: coloured dot and amount (green / amber / red), date and minimum value below. */
+/**
+ * One line per buyer: coloured dot and amount (green / amber / red), date and minimum value below. Ignored buyers are
+ * greyed out, unusual prices amber with "bitte prüfen"; [onMark] (IGNORE / CONFIRM / null = reset) opens a quiet menu.
+ */
 @Composable
-fun BuyerOfferRow(offer: BuyerOffer, bestCents: Int?) {
-    val level = if (offer.unknown || offer.at == null) null else OfferRating.rate(offer.cents, bestCents)
-    val color = levelColor(level)
+fun BuyerOfferRow(offer: BuyerOffer, bestCents: Int?, onMark: ((String?) -> Unit)? = null) {
+    val ignored = offer.check == OfferCheck.Status.IGNORED
+    val unusual = offer.check == OfferCheck.Status.UNUSUAL
+    val level = if (offer.unknown || offer.at == null || ignored || unusual) null else OfferRating.rate(offer.cents, bestCents)
+    val color = when { ignored -> MaterialTheme.colorScheme.outline; unusual -> LocalStatusColors.current.caution; else -> levelColor(level) }
     val amount = when {
         offer.at == null -> "nicht geprüft"
         offer.unknown -> "kennt die ISBN nicht"
-        offer.cents == null || offer.cents <= 0 -> "nimmt nicht"
+        offer.cents == null || offer.cents <= 0 -> "kauft nicht"
         else -> euro(offer.cents)
     }
-    val ratingWord = when (level) { OfferRating.Level.GOOD -> "gut"; OfferRating.Level.OKAY -> "mittel"; OfferRating.Level.LOW -> "niedrig"; OfferRating.Level.NONE -> "kein Ankauf"; null -> "" }
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.size(12.dp).clip(CircleShape).background(color))
-        Column(Modifier.weight(1f)) {
-            Text(offer.name, style = MaterialTheme.typography.bodyLarge)
-            val details = listOfNotNull(offer.at?.let { "Stand ${stand(it)}" }, offer.minCents?.let { "Mindestwert ${euro(it)}" })
-            if (details.isNotEmpty()) Text(details.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val ratingWord = when {
+        ignored -> "ignoriert"
+        unusual -> "ungewöhnlich, bitte prüfen"
+        else -> when (level) { OfferRating.Level.GOOD -> "gut"; OfferRating.Level.OKAY -> "mittel"; OfferRating.Level.LOW -> "niedrig"; OfferRating.Level.NONE -> ""; null -> "" }
+    }
+    var menu by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.weight(1f).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(12.dp).clip(CircleShape).background(color))
+            Column(Modifier.weight(1f)) {
+                Text(offer.name, style = MaterialTheme.typography.bodyLarge, color = if (ignored) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface)
+                val details = listOfNotNull(offer.at?.let { "Stand ${stand(it)}" }, offer.minCents?.let { "Mindestwert ${euro(it)}" })
+                if (details.isNotEmpty()) Text(details.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(amount, style = MaterialTheme.typography.titleMedium, color = color, fontWeight = FontWeight.SemiBold)
+                if (ratingWord.isNotEmpty()) Text(ratingWord, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
-        Column(horizontalAlignment = Alignment.End) {
-            Text(amount, style = MaterialTheme.typography.titleMedium, color = color, fontWeight = FontWeight.SemiBold)
-            if (ratingWord.isNotEmpty() && level != OfferRating.Level.NONE) Text(ratingWord, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (onMark != null) Box {
+            IconButton(onClick = { menu = true }) { Icon(androidx.compose.material.icons.Icons.Filled.MoreVert, contentDescription = "Optionen für ${offer.name}") }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                if (unusual) DropdownMenuItem(text = { Text("Preis stimmt, berücksichtigen") }, onClick = { menu = false; onMark(de.buchradar.app.data.OfferMark.CONFIRM) })
+                if (ignored) DropdownMenuItem(text = { Text("Wieder berücksichtigen") }, onClick = { menu = false; onMark(null) })
+                else DropdownMenuItem(text = { Text("Für dieses Buch ignorieren") }, onClick = { menu = false; onMark(de.buchradar.app.data.OfferMark.IGNORE) })
+            }
         }
     }
 }

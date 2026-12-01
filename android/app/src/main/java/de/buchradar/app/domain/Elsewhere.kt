@@ -68,3 +68,33 @@ object HistoryGroups {
         return out
     }
 }
+
+/**
+ * Guards against lasting wrong prices. An offer is unusual when it is more than three times the next-best buy-back
+ * offer and over 5 € above it, or above the cheapest marketplace asking price. Ignored or unconfirmed unusual
+ * offers count nowhere (best price, list hint, plan).
+ */
+object OfferCheck {
+    enum class Status { OK, IGNORED, UNUSUAL }
+    data class Offer(val source: String, val cents: Int?)
+
+    fun unusual(cents: Int, othersCents: List<Int>, marketMinCents: Int?): Boolean {
+        val second = othersCents.filter { it > 0 }.maxOrNull()
+        val farAbove = second != null && cents > second * 3 && cents - second > 500
+        val aboveMarket = marketMinCents != null && marketMinCents > 0 && cents > marketMinCents
+        return farAbove || aboveMarket
+    }
+
+    /** [ignored] sources; [confirmed] source → price the user accepted. Momox is never judged here. */
+    fun statuses(offers: List<Offer>, ignored: Set<String>, confirmed: Map<String, Int?>, marketMinCents: Int?): Map<String, Status> =
+        offers.associate { offer ->
+            val cents = offer.cents
+            offer.source to when {
+                offer.source in ignored -> Status.IGNORED
+                offer.source == "momox" || cents == null || cents <= 0 -> Status.OK
+                confirmed[offer.source] == cents -> Status.OK
+                unusual(cents, offers.filter { it.source != offer.source && it.source !in ignored }.mapNotNull { it.cents }, marketMinCents) -> Status.UNUSUAL
+                else -> Status.OK
+            }
+        }
+}

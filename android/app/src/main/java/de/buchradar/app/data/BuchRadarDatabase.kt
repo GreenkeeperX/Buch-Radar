@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [BookEntity::class, PendingCheck::class, CheckHistory::class, CheckRun::class], version = 7, exportSchema = true)
+@Database(entities = [BookEntity::class, PendingCheck::class, CheckHistory::class, CheckRun::class, OfferMark::class], version = 8, exportSchema = true)
 abstract class BuchRadarDatabase : RoomDatabase() {
     abstract fun bookDao(): BookDao
 
@@ -15,8 +15,14 @@ abstract class BuchRadarDatabase : RoomDatabase() {
         @Volatile private var instance: BuchRadarDatabase? = null
         fun get(context: Context): BuchRadarDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, BuchRadarDatabase::class.java, "buchradar.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                 .build().also { instance = it }
+        }
+        /** Per-book user decisions about other buyers' offers (ignore / confirm an unusual price). */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `offer_marks` (`isbn` TEXT NOT NULL, `source` TEXT NOT NULL, `mark` TEXT NOT NULL, `priceCents` INTEGER, PRIMARY KEY(`isbn`, `source`))")
+            }
         }
         /**
          * Only changes are kept: consecutive equal results per ISBN and source collapse into their first row, whose

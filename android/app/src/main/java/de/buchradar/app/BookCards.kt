@@ -189,10 +189,9 @@ internal fun BookCard(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(book.title ?: "Unbekannter Titel", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 book.author?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                Text(
-                    (if (book.isbn.isBlank()) BookListQuery.NO_ISBN_HINT else BookInputFormat.screenIsbn(book.isbn)) + (book.publicationYear?.let { " · $it" } ?: ""),
-                    style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
+                // Without ISBN the hint stands once, at the Momox status below; this line then only shows the year.
+                val idLine = listOfNotNull(book.isbn.takeIf(String::isNotBlank)?.let(BookInputFormat::screenIsbn), book.publicationYear?.toString()).joinToString(" · ")
+                if (idLine.isNotEmpty()) Text(idLine, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
                 // Wraps whole items to the next line at large font sizes instead of breaking words.
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
