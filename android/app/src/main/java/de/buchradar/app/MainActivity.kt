@@ -926,7 +926,9 @@ class MainActivity : ComponentActivity() {
                                     }.filterValues { it.isNotEmpty() }
                                     val read = offers.values.flatMap { it.keys }.distinct().mapNotNull { src -> BooklookerRefresh.minCents(context, src)?.let { src to it } }.toMap()
                                     val minimums = offers.values.flatMap { it.keys }.distinct().mapNotNull { src -> de.buchradar.app.domain.SalesPlan.minimumOf(src, read)?.let { src to it } }.toMap()
-                                    de.buchradar.app.domain.SalesPlan.plan(offers, minimums)
+                                    val shipping = offers.values.flatMap { it.keys }.distinct().filter { it !in read }
+                                        .mapNotNull { src -> de.buchradar.app.domain.SalesPlan.shippingOf(src)?.let { src to it } }.toMap()
+                                    de.buchradar.app.domain.SalesPlan.plan(offers, minimums.filterKeys { it !in shipping }, shipping)
                                 }
                                 de.buchradar.app.domain.SalesPlan.current = plan
                                 de.buchradar.app.domain.SalesPlan.labels = planLabels
@@ -991,6 +993,7 @@ class MainActivity : ComponentActivity() {
                                     groups.forEach { group ->
                                         item(key = "group:${group.key}") { BuyerGroupHeader(group.label, group.items.size, group.sumCents,
                                             if (group.key.startsWith("__")) null else plan.totals.firstOrNull { it.buyer == group.key }?.minCents,
+                                            shippingCents = plan.totals.firstOrNull { it.buyer == group.key }?.shippingCents ?: 0,
                                             source = group.key.takeIf { !it.startsWith("__") }, isbns = group.items.mapNotNull { it.isbn.takeIf(String::isNotBlank) }) }
                                         items(group.items, key = { "book:${it.id}" }) { book ->
                                             card(book, plan.assignments[book.id]?.takeIf { it.buyer != "momox" }?.let { (planLabels[it.buyer] ?: it.buyer) to it.cents })

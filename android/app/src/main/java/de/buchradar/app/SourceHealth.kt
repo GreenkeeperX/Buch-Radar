@@ -10,7 +10,8 @@ import java.net.UnknownHostException
 object SourceHealth {
     data class State(val attemptAt: Long?, val successAt: Long?, val failure: String?)
 
-    val SOURCES = listOf("momox" to "Momox", "ebay" to "eBay", "booklooker" to "booklooker", "rebuy" to "rebuy", "studibuch" to "Studibuch", "buchlando" to "Buchlando", "buchmaxe" to "Buchmaxe", "werzahltmehr" to "Werzahltmehr", "kleinanzeigen" to "Kleinanzeigen", "buono" to "BUONO", "bookbot" to "Bookbot")
+    /** Alphabetical by display name, as shown in "Quellen". */
+    val SOURCES = listOf("momox" to "Momox", "ebay" to "eBay", "booklooker" to "booklooker", "rebuy" to "rebuy", "studibuch" to "Studibuch", "buchlando" to "Buchlando", "buchmaxe" to "Buchmaxe", "werzahltmehr" to "Werzahltmehr", "kleinanzeigen" to "Kleinanzeigen", "buono" to "BUONO", "bookbot" to "Bookbot").sortedBy { it.second.lowercase() }
     private const val PREFS = "buchradar_diagnostics"
 
     /** Short failure kind without any request detail. */

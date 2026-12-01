@@ -40,7 +40,7 @@ fun LazyListScope.accessPage(state: AccessPageState, onTest: (Access) -> Unit) {
         Text("Schlüssel für Preis- und Katalogquellen. Sie werden nur auf diesem Handy verschlüsselt gespeichert, " +
             "nicht angezeigt und nicht gesichert, exportiert oder protokolliert. Ein hier eingetragener Wert gilt vor einem in der App enthaltenen.")
     }
-    Access.entries.forEach { access ->
+    Access.entries.sortedBy { it.label.lowercase() }.forEach { access ->
         item(key = "access_${access.name}") {
             state.revision
             val origin = AccessKeys.origin(access)

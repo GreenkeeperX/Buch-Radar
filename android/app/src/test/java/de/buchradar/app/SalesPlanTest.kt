@@ -41,4 +41,18 @@ class SalesPlanTest {
         assertEquals(listOf("c"), plan.unassigned)
         assertTrue(plan.assignments.values.all { it.buyer == "rebuy" })
     }
+
+    @Test fun shippingFeeInsteadOfHardMinimum() {
+        // Studibuch pays 7 € in total (below its 10 € free label, fee 5,90 €): net 1,10 € beats Momox' 0 (minimum 10 €).
+        val offers = mapOf("a" to mapOf("momox" to 300, "studibuch" to 400), "b" to mapOf("studibuch" to 300))
+        val plan = SalesPlan.plan(offers, mapOf("momox" to 1_000), mapOf("studibuch" to (1_000 to 590)))
+        assertTrue(plan.assignments.values.all { it.buyer == "studibuch" })
+        assertEquals(110, plan.netCents)
+        assertEquals(590, plan.totals.single().shippingCents)
+    }
+
+    @Test fun feeLargerThanPayoutMeansKeepingTheBooks() {
+        val plan = SalesPlan.plan(mapOf("a" to mapOf("zoxs" to 300)), emptyMap(), mapOf("zoxs" to (5_000 to 495)))
+        assertEquals(listOf("a"), plan.unassigned)
+    }
 }

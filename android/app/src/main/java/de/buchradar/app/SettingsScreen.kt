@@ -160,6 +160,11 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                         item { NavRow("Zugänge", "${de.buchradar.app.access.Access.entries.count { de.buchradar.app.access.AccessKeys.origin(it) != de.buchradar.app.access.AccessOrigin.NONE }} von ${de.buchradar.app.access.Access.entries.size} eingerichtet") { page = "access" } }
                         item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Protokoll"); Text("Lokal, ohne Kameraaufnahmen und ohne Zugangswerte. Vor dem Weitergeben prüfen.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(modifier = Modifier.heightIn(min = ActionButtonHeight), onClick = { log = AppLog.read(context) }) { Text("Aktualisieren") }
+                            OutlinedButton(modifier = Modifier.heightIn(min = ActionButtonHeight), onClick = { exportLog.launch("buecher-radar-diagnose.txt") }) { Text("Speichern") }
+                            TextButton(modifier = Modifier.heightIn(min = ActionButtonHeight), onClick = { clearLog = true }) { Text("Leeren") }
+                        } }
+                        item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(selected = !logErrorsOnly, onClick = { logErrorsOnly = false }, label = { Text("Alle") }, modifier = Modifier.heightIn(min = 40.dp))
                             FilterChip(selected = logErrorsOnly, onClick = { logErrorsOnly = true }, label = { Text("Nur Probleme") }, modifier = Modifier.heightIn(min = 40.dp))
                         } }
@@ -170,11 +175,6 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                         if (filtered.size > LOG_PREVIEW) item {
                             TextButton(onClick = { logAll = !logAll }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (logAll) "Weniger anzeigen" else "Alle ${filtered.size} Einträge anzeigen") }
                         }
-                        item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(modifier = Modifier.heightIn(min = ActionButtonHeight), onClick = { log = AppLog.read(context) }) { Text("Aktualisieren") }
-                            OutlinedButton(modifier = Modifier.heightIn(min = ActionButtonHeight), onClick = { exportLog.launch("buecher-radar-diagnose.txt") }) { Text("Speichern") }
-                            TextButton(modifier = Modifier.heightIn(min = ActionButtonHeight), onClick = { clearLog = true }) { Text("Leeren") }
-                        } }
                     }
                     "access" -> accessPage(accessState, testAccess)
                     "privacy" -> {

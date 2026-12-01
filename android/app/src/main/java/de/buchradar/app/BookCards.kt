@@ -376,7 +376,7 @@ internal fun ElsewhereNote(note: de.buchradar.app.domain.Elsewhere.Note, modifie
 
 /** Section head of "Nach Ankäufer": buyer, number of books, sum, and whether the buyer's minimum value is reached. */
 @Composable
-internal fun BuyerGroupHeader(label: String, count: Int, sumCents: Int, minCents: Int?, source: String? = null, isbns: List<String> = emptyList()) {
+internal fun BuyerGroupHeader(label: String, count: Int, sumCents: Int, minCents: Int?, source: String? = null, isbns: List<String> = emptyList(), shippingCents: Int = 0) {
     var open by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val bulk = source?.let { de.buchradar.app.domain.ExternalLinks.bulkPage(it) }
@@ -386,9 +386,10 @@ internal fun BuyerGroupHeader(label: String, count: Int, sumCents: Int, minCents
             source?.let { Box(Modifier.size(width = 6.dp, height = 24.dp).background(de.buchradar.app.ui.BuyerColors.of(it), androidx.compose.foundation.shape.RoundedCornerShape(3.dp))) }
             Text(label, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
         }
-        Text((if (sumCents > 0) "Plan: " else "") + (if (count == 1) "1 Buch" else "$count Bücher") + if (sumCents > 0) " · ${formatEuro(sumCents.toLong())}" else "",
+        Text((if (sumCents > 0) "Plan: " else "") + (if (count == 1) "1 Buch" else "$count Bücher") + (if (sumCents > 0) " · ${formatEuro(sumCents.toLong())}" else "") +
+            (if (shippingCents > 0) ", abzüglich ${formatEuro(shippingCents.toLong())} Versand" else ""),
             style = MaterialTheme.typography.bodyLarge)
-        minCents?.let { min -> MinimumLine(min, sumCents) }
+        if (shippingCents == 0) minCents?.let { min -> MinimumLine(min, sumCents) }
         // Several ISBNs: open the page that takes a list (the list is on the clipboard), else only copy them.
         if (isbns.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (bulk != null) TextButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Alle ${isbns.size} bei ${if (source!!.startsWith("wzm-")) "Werzahltmehr" else label} öffnen") }
