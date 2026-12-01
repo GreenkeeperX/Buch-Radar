@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.withStyle
 import de.buchradar.app.domain.OfferCheck
 import de.buchradar.app.domain.OfferRating
 import androidx.compose.runtime.*
@@ -24,7 +25,9 @@ import java.util.Locale
 
 /** One buyer's answer for this book; [cents] null = does not buy, [unknown] = buyer does not know the ISBN. */
 data class BuyerOffer(val name: String, val cents: Int?, val at: Long?, val minCents: Int?, val unknown: Boolean = false,
-                      val source: String = "", val check: OfferCheck.Status = OfferCheck.Status.OK)
+                      val source: String = "", val check: OfferCheck.Status = OfferCheck.Status.OK,
+                      /** Sum of this buyer's current offers over all unsold books, for the minimum-value line. */
+                      val totalCents: Int? = null)
 
 private fun stand(at: Long) = SimpleDateFormat("dd.MM. HH:mm", Locale.GERMANY).format(Date(at))
 private fun euro(cents: Int) = de.buchradar.app.network.Booklooker.euro(cents)
@@ -88,8 +91,8 @@ fun BuyerOfferRow(offer: BuyerOffer, bestCents: Int?, onMark: ((String?) -> Unit
             Box(Modifier.size(12.dp).clip(CircleShape).background(color))
             Column(Modifier.weight(1f)) {
                 Text(offer.name, style = MaterialTheme.typography.bodyLarge, color = if (ignored) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface)
-                val details = listOfNotNull(offer.at?.let { "Stand ${stand(it)}" }, offer.minCents?.let { "Mindestwert ${euro(it)}" })
-                if (details.isNotEmpty()) Text(details.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                offer.at?.let { Text("Stand ${stand(it)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                offer.minCents?.let { min -> MinimumLine(min, offer.totalCents) }
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(amount, style = MaterialTheme.typography.titleMedium, color = color, fontWeight = FontWeight.SemiBold)
@@ -105,6 +108,21 @@ fun BuyerOfferRow(offer: BuyerOffer, bestCents: Int?, onMark: ((String?) -> Unit
             }
         }
     }
+}
+
+/** "Mindestwert 20,00 € erreicht" (green) or "Mindestwert 20,00 €, noch 11,73 € fehlen" (amber), from all books this buyer buys. */
+@Composable
+fun MinimumLine(minCents: Int, totalCents: Int?) {
+    val status = LocalStatusColors.current
+    val total = totalCents ?: 0
+    val reached = total >= minCents
+    val text = androidx.compose.ui.text.buildAnnotatedString {
+        append("Mindestwert ")
+        withStyle(androidx.compose.ui.text.SpanStyle(color = if (reached) status.success else status.caution, fontWeight = FontWeight.SemiBold)) {
+            append(euro(minCents)); append(if (reached) " erreicht" else ", noch ${euro(minCents - total)} fehlen")
+        }
+    }
+    Text(text, style = MaterialTheme.typography.bodyMedium)
 }
 
 /** Marketplace asking prices (booklooker, eBay): neutral text, clearly marked as uncertain. */

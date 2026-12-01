@@ -4,6 +4,7 @@ package de.buchradar.app
 
 import de.buchradar.app.ui.ActionButtonHeight
 import de.buchradar.app.ui.ImportantButtonHeight
+import androidx.room.withTransaction
 import androidx.compose.ui.input.key.type
 
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -204,7 +205,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val offerMarks by dao.observeOfferMarks().collectAsState(initial = emptyList())
-                val marksByIsbn = remember(offerMarks) { offerMarks.groupBy { it.isbn } }
+                val marksByIsbn = remember(offerMarks) {
+                    de.buchradar.app.domain.BookListQuery.ignoredMomox = offerMarks.filter { it.source == "momox" && it.mark == de.buchradar.app.data.OfferMark.IGNORE }.map { it.isbn }.toSet()
+                    offerMarks.groupBy { it.isbn }
+                }
                 val bookListState = rememberLazyListState()
                 var filterMenuOpen by remember { mutableStateOf(false) }
                 // While typing (field focused and keyboard shown), the navigation steps aside so the bottom
@@ -347,6 +351,22 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val markSold: (List<String>) -> Unit = { ids -> markSoldChecked(ids, null) {} }
+                var deletingSelection by remember { mutableStateOf<List<String>?>(null) }
+                // Several selected books at once; one undo brings all of them back.
+                val deleteBooks: (List<String>) -> Unit = { ids ->
+                    scope.launch {
+                        val db = BuchRadarDatabase.get(context)
+                        val deleted = catchingOperation { db.withTransaction { ids.mapNotNull { id -> dao.deleteBook(id) } } }
+                        val rows = deleted.getOrNull().orEmpty()
+                        when {
+                            deleted.isFailure -> message = "Entfernen fehlgeschlagen. Es wurde nichts verändert."
+                            rows.isNotEmpty() -> {
+                                val undo = PendingUndo(if (rows.size == 1) "1 Buch entfernt" else "${rows.size} Bücher entfernt", deleted = rows)
+                                session.pendingUndo.value = session.pendingUndo.value?.plus(undo) ?: undo
+                            }
+                        }
+                    }
+                }
                 val deleteBook: (BookEntity) -> Unit = { book ->
                     scope.launch {
                         // Undo restores the row as it was deleted, including a check finished meanwhile.
@@ -487,7 +507,7 @@ class MainActivity : ComponentActivity() {
                     },
                     bottomBar = {
                         if (onListScreen && selectionMode) Surface(color = colorScheme.surfaceContainer, shadowElevation = 8.dp, modifier = Modifier.navigationBarsPadding()) {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Button(onClick = {
                                     val ids = selectedVisibleIds.toList()
                                     exitSelection()
@@ -495,6 +515,11 @@ class MainActivity : ComponentActivity() {
                                 }, enabled = selectedVisibleIds.isNotEmpty(), modifier = Modifier.fillMaxWidth().heightIn(min = ActionButtonHeight)) {
                                     Icon(painterResource(if (showSoldBooks) R.drawable.ic_books else R.drawable.ic_sold), contentDescription = null, modifier = Modifier.padding(end = 8.dp))
                                     Text(if (showSoldBooks) "Zurück in Meine Bücher (${selectedVisibleIds.size})" else "Als verkauft markieren (${selectedVisibleIds.size})")
+                                }
+                                // Secondary and quieter: removing is rarer than marking as sold.
+                                TextButton(onClick = { deletingSelection = selectedVisibleIds.toList() }, enabled = selectedVisibleIds.isNotEmpty(),
+                                    modifier = Modifier.heightIn(min = 40.dp)) {
+                                    Text("Entfernen (${selectedVisibleIds.size})", color = if (selectedVisibleIds.isNotEmpty()) colorScheme.error else colorScheme.onSurfaceVariant)
                                 }
                             }
                         } else if (onListScreen && !(searchFocused && WindowInsets.isImeVisible)) NavigationBar(containerColor = colorScheme.surfaceContainer) {
@@ -859,7 +884,24 @@ class MainActivity : ComponentActivity() {
                                     action = resetAction
                                 )
                             } else {
-                                items(visibleBooks, key = { "book:${it.id}" }) { book ->
+                                // Best confirmed buyer per book (Momox or another), ignoring ignored and unconfirmed unusual offers.
+                                fun bestBuyerOf(book: BookEntity): de.buchradar.app.domain.BuyerGroups.Best? {
+                                    if (book.isbn.isBlank()) return null
+                                    val momox = de.buchradar.app.domain.BookListQuery.offeredCents(book)
+                                    val bought = buyersByIsbn[book.isbn].orEmpty().filter { it.status == "BUYS" && it.priceCents != null }
+                                    val marks = marksByIsbn[book.isbn].orEmpty()
+                                    val checked = de.buchradar.app.domain.OfferCheck.statuses(
+                                        listOf(de.buchradar.app.domain.OfferCheck.Offer("momox", momox)) + bought.map { de.buchradar.app.domain.OfferCheck.Offer(it.source, it.priceCents) },
+                                        marks.filter { it.mark == de.buchradar.app.data.OfferMark.IGNORE }.map { it.source }.toSet(),
+                                        marks.filter { it.mark == de.buchradar.app.data.OfferMark.CONFIRM }.associate { it.source to it.priceCents },
+                                        booklookerByIsbn[book.isbn]?.takeIf { (it.offers ?: 0) > 0 }?.priceCents)
+                                    val candidates = listOfNotNull(momox?.let { de.buchradar.app.domain.BuyerGroups.Best("momox", "Momox", it) }) +
+                                        bought.filter { checked[it.source] == de.buchradar.app.domain.OfferCheck.Status.OK }
+                                            .map { de.buchradar.app.domain.BuyerGroups.Best(it.source, it.buyer ?: de.buchradar.app.network.Buyers.label(it.source), it.priceCents!!) }
+                                    return candidates.maxByOrNull { it.cents }
+                                }
+                                @Composable
+                                fun card(book: BookEntity) {
                                     BookCard(
                                         book = book,
                                         selectionMode = selectionMode,
@@ -899,6 +941,16 @@ class MainActivity : ComponentActivity() {
                                         }
                                     )
                                 }
+                                if (sortMode == BookListQuery.SORT_BUYER && !showSoldBooks) {
+                                    val groups = de.buchradar.app.domain.BuyerGroups.of(visibleBooks, ::bestBuyerOf) { book ->
+                                        (booklookerByIsbn[book.isbn.ifBlank { de.buchradar.app.network.Booklooker.bookKey(book.id) }]?.offers ?: 0) > 0
+                                    }
+                                    groups.forEach { group ->
+                                        item(key = "group:${group.key}") { BuyerGroupHeader(group.label, group.items.size, group.sumCents,
+                                            if (group.key.startsWith("__") || group.key == "momox") null else BooklookerRefresh.minCents(context, group.key)) }
+                                        items(group.items, key = { "book:${it.id}" }) { book -> card(book) }
+                                    }
+                                } else items(visibleBooks, key = { "book:${it.id}" }) { book -> card(book) }
                             }
                         }
                         Column(Modifier.fillMaxWidth().heightIn(max = searchHeight).verticalScroll(rememberScrollState())
@@ -1017,6 +1069,13 @@ class MainActivity : ComponentActivity() {
                     dismissButton = { TextButton(onClick = { momoxCheckDialogOpen = false }) { Text("Abbrechen") } }
                 )
 
+                deletingSelection?.let { ids ->
+                    AlertDialog(onDismissRequest = { deletingSelection = null },
+                        title = { Text(if (ids.size == 1) "1 Buch entfernen?" else "${ids.size} Bücher entfernen?") },
+                        text = { Text("Die Bücher verschwinden aus der Liste. Direkt danach lässt sich das rückgängig machen.") },
+                        confirmButton = { TextButton(onClick = { deletingSelection = null; exitSelection(); deleteBooks(ids) }) { Text("Entfernen", color = colorScheme.error) } },
+                        dismissButton = { TextButton(onClick = { deletingSelection = null }) { Text("Abbrechen") } })
+                }
                 deletingBook?.let { book ->
                     AlertDialog(
                         onDismissRequest = { deletingBook = null },

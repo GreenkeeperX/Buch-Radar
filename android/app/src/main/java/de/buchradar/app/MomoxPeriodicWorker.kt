@@ -56,7 +56,8 @@ class MomoxQueueWorker(context: Context, params: WorkerParameters) : CoroutineWo
             failStreak = prefs.getInt("notify_fail_streak", 0),
             errorReported = prefs.getBoolean("notify_error_reported", false),
             lastSuccessAt = prefs.getLong("notify_last_success_at", 0L).takeIf { it > 0 })
-        val decision = MomoxNotificationRules.decide(dao.getRun(), dao.getAll(), MomoxNotificationRules.Settings(
+        val ignored = dao.offerMarks().filter { it.source == "momox" && it.mark == de.buchradar.app.data.OfferMark.IGNORE }.map { it.isbn }.toSet()
+        val decision = MomoxNotificationRules.decide(dao.getRun(), dao.getAll().filter { it.isbn !in ignored }, MomoxNotificationRules.Settings(
             enabled = prefs.getBoolean("notifications", false), permitted = permitted,
             thresholdOn = prefs.getBoolean("notify_threshold", false), thresholdCents = prefs.getInt("notify_threshold_cents", 1_000)
         ), state, System.currentTimeMillis())

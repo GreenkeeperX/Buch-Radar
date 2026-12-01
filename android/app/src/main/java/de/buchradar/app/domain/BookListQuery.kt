@@ -26,6 +26,8 @@ object BookListQuery {
     const val SORT_TITLE_DOWN = "title_down"
     const val SORT_PRICE_DOWN = "price_down"
     const val SORT_PRICE_UP = "price_up"
+    /** Groups by the best confirmed buyer per book (first step towards a sales plan). */
+    const val SORT_BUYER = "buyer"
 
     val filters = listOf(
         FILTER_ALL to "Alle", FILTER_AVAILABLE to "Ankauf", FILTER_UNAVAILABLE to "Kein Ankauf",
@@ -33,7 +35,7 @@ object BookListQuery {
     )
     val sorts = listOf(
         SORT_RECENT to "Neueste", SORT_TITLE_UP to "Titel A–Z", SORT_TITLE_DOWN to "Titel Z–A",
-        SORT_PRICE_DOWN to "Preis absteigend", SORT_PRICE_UP to "Preis aufsteigend"
+        SORT_PRICE_DOWN to "Preis absteigend", SORT_PRICE_UP to "Preis aufsteigend", SORT_BUYER to "Nach Ankäufer"
     )
 
     fun filterLabel(key: String) = filters.firstOrNull { it.first == key }?.second ?: "Alle"
@@ -58,7 +60,10 @@ object BookListQuery {
 
     /** Price that is currently offered; other states never count as a price. */
     /** The offer a sale can count on: an available book with a positive price. Overview and sale list share it. */
-    fun offeredCents(book: BookEntity): Int? = book.currentPriceCents?.takeIf { momoxEligible(book) && book.momoxStatus == "AVAILABLE" && it > 0 }
+    fun offeredCents(book: BookEntity): Int? = book.currentPriceCents?.takeIf { momoxEligible(book) && book.momoxStatus == "AVAILABLE" && it > 0 && book.isbn !in ignoredMomox }
+
+    /** ISBNs whose Momox offer the user ignores ("Für dieses Buch ignorieren"); kept current from offer_marks. */
+    @Volatile var ignoredMomox: Set<String> = emptySet()
 
     fun apply(books: List<BookEntity>, query: String, filter: String, sort: String, soldView: Boolean): List<BookEntity> {
         val terms = fold(query).split(' ').filter(String::isNotBlank)

@@ -64,3 +64,7 @@ data class CheckRun(
 data class OfferMark(val isbn: String, val source: String, val mark: String, val priceCents: Int? = null) {
     companion object { const val IGNORE = "IGNORE"; const val CONFIRM = "CONFIRM" }
 }
+
+
+/** Query result: oldest last-seen time of a source over unsold books. */
+data class SourceAge(val source: String, val oldest: Long, val books: Int)

@@ -133,3 +133,25 @@ object BuyerMerge {
         return diff > 100 && diff > maxOf(directCents, viaCents) * 0.5
     }
 }
+
+
+/** List sections "Nach Ankäufer": each book under its best confirmed buyer, then marketplace-only, then no purchase. */
+object BuyerGroups {
+    const val MARKET = "__market"
+    const val NONE = "__none"
+    data class Best(val source: String, val label: String, val cents: Int)
+    data class Group<T>(val key: String, val label: String, val items: List<T>, val sumCents: Int)
+
+    fun <T> of(items: List<T>, best: (T) -> Best?, marketplace: (T) -> Boolean): List<Group<T>> {
+        val withBest = items.map { it to best(it) }
+        val buyers = withBest.filter { it.second != null }.groupBy { it.second!!.source }.map { (source, rows) ->
+            Group(source, rows.first().second!!.label, rows.sortedByDescending { it.second!!.cents }.map { it.first }, rows.sumOf { it.second!!.cents })
+        }.sortedWith(compareByDescending<Group<T>> { it.sumCents }.thenBy { it.label.lowercase() })
+        val rest = withBest.filter { it.second == null }.map { it.first }
+        val market = rest.filter(marketplace)
+        val none = rest.filterNot(marketplace)
+        return buyers + listOfNotNull(
+            market.takeIf { it.isNotEmpty() }?.let { Group(MARKET, "Nur Marktplätze", it, 0) },
+            none.takeIf { it.isNotEmpty() }?.let { Group(NONE, "Kein Ankauf", it, 0) })
+    }
+}

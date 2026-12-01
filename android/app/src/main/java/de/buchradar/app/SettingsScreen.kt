@@ -149,7 +149,7 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                     }
                     "buyers" -> {
                         item { Text("Diese Ankäufer fragt die App höchstens einmal täglich mit den ISBNs deiner unverkauften Bücher ab. Sie bieten keine offizielle Schnittstelle; bei einer Sperre pausiert die App die Quelle von selbst.", style = MaterialTheme.typography.bodyMedium) }
-                        de.buchradar.app.network.Buyers.all.forEach { buyer ->
+                        de.buchradar.app.network.Buyers.all.sortedBy { it.label.lowercase() }.forEach { buyer ->
                             item(key = "buyer_${buyer.id}") {
                                 var on by remember { mutableStateOf(prefs.getBoolean(buyer.prefKey, false)) }
                                 SwitchRow(buyer.label, on) { on = it; prefs.edit().putBoolean(buyer.prefKey, it).apply(); if (it) BooklookerRefresh.schedule(context) }
@@ -253,6 +253,11 @@ private fun NavRow(label: String, detail: String? = null, detailColor: androidx.
 private fun SourcesSummary(context: Context) {
     var open by rememberSaveable { mutableStateOf(false) }
     val states = SourceHealth.SOURCES.map { (id, name) -> Triple(id, name, SourceHealth.read(context, id)) }
+    var ages by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    LaunchedEffect(open) {
+        if (open) ages = catchingOperation { BuchRadarDatabase.get(context).bookDao().oldestPerSource() }.getOrDefault(emptyList())
+            .groupBy { if (it.source.startsWith("wzm-")) "werzahltmehr" else it.source }.mapValues { (_, v) -> v.minOf { it.oldest } }
+    }
     val used = states.filter { it.third.attemptAt != null }
     val problems = used.count { it.third.failure != null }
     val status = de.buchradar.app.ui.LocalStatusColors.current
@@ -265,13 +270,13 @@ private fun SourcesSummary(context: Context) {
             Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             Icon(androidx.compose.material.icons.Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.graphicsLayer { rotationZ = if (open) 180f else 0f })
         }
-        if (open) used.forEach { (id, name, state) -> SourceRow(id, name, state) }
+        if (open) used.forEach { (id, name, state) -> SourceRow(id, name, state, ages[id]) }
     }
 }
 
 /** Compact source status: coloured dot (green ok, red failure, grey unused), name, short text. */
 @Composable
-private fun SourceRow(id: String, name: String, state: SourceHealth.State) {
+private fun SourceRow(id: String, name: String, state: SourceHealth.State, oldest: Long? = null) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var paused by remember(id) { mutableStateOf(de.buchradar.app.network.SourceGuard.pausedUntil(context, id).takeIf { it > System.currentTimeMillis() }) }
     val status = de.buchradar.app.ui.LocalStatusColors.current
@@ -289,6 +294,11 @@ private fun SourceRow(id: String, name: String, state: SourceHealth.State) {
             Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (state.failure != null && state.successAt != null) Text("zuletzt erfolgreich ${format.format(java.util.Date(state.successAt))}",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            oldest?.let { at ->
+                val days = ((System.currentTimeMillis() - at) / 86_400_000L).toInt()
+                Text("ältester Stand: " + when (days) { 0 -> "heute"; 1 -> "vor 1 Tag"; else -> "vor $days Tagen" },
+                    style = MaterialTheme.typography.bodyMedium, color = if (days > 3) de.buchradar.app.ui.LocalStatusColors.current.caution else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             paused?.let { until ->
                 Text("pausiert bis ${format.format(java.util.Date(until))}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 TextButton(onClick = { de.buchradar.app.network.SourceGuard.resume(context, id); paused = null; BooklookerRefresh.schedule(context, now = true) },

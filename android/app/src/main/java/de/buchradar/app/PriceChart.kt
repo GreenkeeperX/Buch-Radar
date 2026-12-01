@@ -58,7 +58,7 @@ fun priceSeries(momoxRows: List<CheckHistory>, otherRows: List<CheckHistory>): L
             listOfNotNull(PriceSteps.Point(row.checkedAt, cents), row.confirmedAt?.let { PriceSteps.Point(it, cents) })
         }
         PriceSeries(source, if (market) "booklooker" else rows.last().buyer ?: de.buchradar.app.network.Buyers.label(source), points, dashed = market)
-    }.sortedBy { it.label }
+    }.sortedBy { it.label.lowercase() }
     return listOf(momox) + others
 }
 

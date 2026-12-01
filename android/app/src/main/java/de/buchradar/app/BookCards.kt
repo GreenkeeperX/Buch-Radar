@@ -60,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -361,4 +362,17 @@ internal fun ElsewhereNote(note: de.buchradar.app.domain.Elsewhere.Note, modifie
     }
     Text(text, modifier.semantics { contentDescription = note.text + if (note.sure) ", bestätigter Ankaufspreis" else ", nur Angebotspreise" },
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+}
+
+/** Section head of "Nach Ankäufer": buyer, number of books, sum, and whether the buyer's minimum value is reached. */
+@Composable
+internal fun BuyerGroupHeader(label: String, count: Int, sumCents: Int, minCents: Int?) {
+    val status = de.buchradar.app.ui.LocalStatusColors.current
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp).semantics(mergeDescendants = true) { heading() }) {
+        Text(label, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+        Text((if (count == 1) "1 Buch" else "$count Bücher") + if (sumCents > 0) " · zusammen ${formatEuro(sumCents.toLong())}" else "",
+            style = MaterialTheme.typography.bodyLarge)
+        minCents?.let { min -> MinimumLine(min, sumCents) }
+        HorizontalDivider(Modifier.padding(top = 6.dp))
+    }
 }

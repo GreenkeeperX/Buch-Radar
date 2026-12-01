@@ -132,7 +132,7 @@ fun BookDetailsScreen(
                 }
                 // Buyers: summary of the best confirmed price, then one line per buyer sorted by amount (traffic-light colours).
                 if (book.isbn.isNotBlank() && book.soldAt == null) {
-                    val momoxOffer = BuyerOffer("Momox", de.buchradar.app.domain.BookListQuery.offeredCents(book), book.lastCheckedAt, null, source = "momox")
+                    val momoxOffer = BuyerOffer("Momox", book.currentPriceCents?.takeIf { book.momoxStatus == "AVAILABLE" && it > 0 }, book.lastCheckedAt, null, source = "momox")
                     val marks = offerMarks.filter { it.isbn == book.isbn }
                     val statuses = de.buchradar.app.domain.OfferCheck.statuses(
                         listOf(de.buchradar.app.domain.OfferCheck.Offer("momox", momoxOffer.cents)) +
@@ -144,15 +144,16 @@ fun BookDetailsScreen(
                         BuyerOffer((row.buyer ?: de.buchradar.app.network.Buyers.label(row.source)) + if (row.source.startsWith("wzm-")) " (über Werzahltmehr)" else "",
                             row.priceCents.takeIf { row.status == "BUYS" },
                             row.seenAt, BooklookerRefresh.minCents(context, row.source), unknown = row.status == "UNKNOWN",
-                            source = row.source, check = statuses[row.source] ?: de.buchradar.app.domain.OfferCheck.Status.OK)
+                            source = row.source, check = statuses[row.source] ?: de.buchradar.app.domain.OfferCheck.Status.OK,
+                            totalCents = buyerRows.filter { it.source == row.source && it.status == "BUYS" }.sumOf { it.priceCents ?: 0 })
                     }
-                    val offers = (listOf(momoxOffer) + others).sortedWith(
+                    val offers = (listOf(momoxOffer.copy(check = statuses["momox"] ?: de.buchradar.app.domain.OfferCheck.Status.OK)) + others).sortedWith(
                         compareByDescending<BuyerOffer> { it.cents ?: -1 }.thenBy { it.unknown }.thenBy { it.at == null })
                     val bestCents = offers.filter { it.check == de.buchradar.app.domain.OfferCheck.Status.OK }.mapNotNull { it.cents }.filter { it > 0 }.maxOrNull()
                     item { HorizontalDivider(); SectionTitle("Ankäufer") }
                     item { OfferSummary(offers) }
                     items(offers, key = { "offer_" + it.name }) { offer ->
-                        BuyerOfferRow(offer, bestCents, onMark = if (offer.source == "momox") null else { mark ->
+                        BuyerOfferRow(offer, bestCents, onMark = { mark ->
                             scope.launch {
                                 if (mark == null) dao.clearOfferMark(book.isbn, offer.source)
                                 else dao.setOfferMark(de.buchradar.app.data.OfferMark(book.isbn, offer.source, mark, offer.cents))

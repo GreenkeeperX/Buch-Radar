@@ -231,6 +231,11 @@ interface BookDao {
     /** Newest row per buyer and ISBN of every further cash buyer (all sources except Momox and marketplaces). */
     @Query("SELECT * FROM check_history WHERE source NOT IN ('momox', 'booklooker', 'ebay', 'werzahltmehr') AND id IN (SELECT MAX(id) FROM check_history WHERE source NOT IN ('momox', 'booklooker', 'ebay', 'werzahltmehr') GROUP BY source, isbn)")
     fun observeLatestBuyers(): Flow<List<CheckHistory>>
+    /** Per source the oldest "last seen" over unsold books (how stale the rotation is). */
+    @Query("""SELECT source, MIN(COALESCE(confirmedAt, checkedAt)) AS oldest, COUNT(*) AS books FROM check_history
+        WHERE id IN (SELECT MAX(id) FROM check_history GROUP BY source, isbn)
+        AND (isbn IN (SELECT isbn FROM books WHERE soldAt IS NULL) OR isbn LIKE 'book:%') GROUP BY source""")
+    suspend fun oldestPerSource(): List<SourceAge>
     /** Full history of one ISBN except Momox (price chart). */
     @Query("SELECT * FROM check_history WHERE isbn = :isbn AND source NOT IN ('momox', 'werzahltmehr') ORDER BY checkedAt")
     fun observeOtherHistory(isbn: String): Flow<List<CheckHistory>>

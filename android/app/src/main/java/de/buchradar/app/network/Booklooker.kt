@@ -149,6 +149,8 @@ object Booklooker {
     fun due(books: List<Pair<String, Long?>>, lastChecked: Map<String, Long>, now: Long, intervalMillis: Long = 86_400_000L): List<String> =
         books.filter { (isbn, soldAt) -> isbn.isNotBlank() && soldAt == null }.map { it.first }.distinct()
             .filter { isbn -> lastChecked[isbn]?.let { now - it >= intervalMillis } ?: true }
+            // Oldest first, never checked at the very front: a long list rotates instead of always the same books.
+            .sortedBy { lastChecked[it] ?: Long.MIN_VALUE }
 
     private fun offers(count: Int) = if (count == 1) "1 Angebot" else "$count Angebote"
 
