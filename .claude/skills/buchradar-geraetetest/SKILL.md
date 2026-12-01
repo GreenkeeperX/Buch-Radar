@@ -33,9 +33,21 @@ Die echte App `de.buchradar.app` enthält die private Bücherliste. Jeder Schrit
 7. Screenshots: `adb exec-out screencap -p > <private-folder>/x.png` und `uiautomator dump` für Koordinaten. Alles bleibt lokal.
 8. Abstürze: `adb logcat -d -s AndroidRuntime:E`. App-Protokoll: `adb logcat -d -s BuchRadar.App:*`.
 
+## Test-App nach dem Lauf entfernen
+
+Die Test-App `de.buchradar.app.devicetest` hat eine eigene, leere Bücherliste. Sie hat kein
+Startbildschirm-Symbol und heißt „BR-Test (nicht benutzen)“, damit niemand sie für die echte
+App hält. Trotzdem nach jeder Testrunde entfernen (nur diese beiden Pakete, nie `de.buchradar.app`):
+`adb shell pm uninstall de.buchradar.app.devicetest.test` und `adb shell pm uninstall de.buchradar.app.devicetest`.
+
 ## Systemeinstellungen zurücksetzen
 
 Jeden Wert vor einer Änderung notieren (`settings get system font_scale`, `user_rotation`, `screen_off_timeout`) und danach wiederherstellen. Abschaltzeit und Helligkeit nicht verändern.
+Der Barrierefreiheits-Audit (`-e a11yAudit true`) ändert `font_scale` selbst und legt den Ausgangswert
+unter `settings get global buchradar_a11y_font_scale_backup` ab. Trotzdem auf dem Host sichern und
+in jedem Fall zurücksetzen, z. B. `orig=$(adb shell settings get system font_scale)` vor dem Lauf und
+danach `adb shell settings put system font_scale "$orig"` (bei `null`: `adb shell settings delete system font_scale`),
+dann prüfen, dass der Wert stimmt und der Sicherungsschlüssel gelöscht ist.
 
 ## Bericht
 

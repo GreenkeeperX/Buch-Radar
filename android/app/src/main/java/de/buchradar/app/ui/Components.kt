@@ -52,7 +52,7 @@ fun formatEuro(cents: Long): String = NumberFormat.getCurrencyInstance(Locale.GE
 
 /** Status line with tone-dependent colour and icon; announced by TalkBack. */
 @Composable
-fun InfoBanner(text: String, modifier: Modifier = Modifier, onDismiss: (() -> Unit)? = null) {
+fun InfoBanner(text: String, modifier: Modifier = Modifier, compact: Boolean = false, onDismiss: (() -> Unit)? = null) {
     val tone = messageTone(text)
     val status = LocalStatusColors.current
     val scheme = MaterialTheme.colorScheme
@@ -65,7 +65,8 @@ fun InfoBanner(text: String, modifier: Modifier = Modifier, onDismiss: (() -> Un
         color = container, contentColor = content, shape = RoundedCornerShape(12.dp),
         modifier = modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }
     ) {
-        Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
+        val verticalPadding = if (compact) 0.dp else 8.dp
+        Row(Modifier.padding(start = 12.dp, end = 4.dp, top = verticalPadding, bottom = verticalPadding), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             when (tone) {
                 MessageTone.PROGRESS -> CircularProgressIndicator(Modifier.size(20.dp), color = content, strokeWidth = 2.5.dp)
@@ -104,12 +105,12 @@ fun CoverImage(url: String?, title: String?, width: Dp, height: Dp, modifier: Mo
 }
 
 @Composable
-fun StatusPill(text: String, container: Color, content: Color, modifier: Modifier = Modifier, strong: Boolean = false) {
+fun StatusPill(text: String, container: Color, content: Color, modifier: Modifier = Modifier, strong: Boolean = false, maxLines: Int = 1) {
     Surface(color = container, contentColor = content, shape = RoundedCornerShape(50), modifier = modifier) {
         Text(
             text, Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
             style = if (strong) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge,
-            fontWeight = if (strong) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1, textAlign = TextAlign.Center
+            fontWeight = if (strong) FontWeight.Bold else FontWeight.SemiBold, maxLines = maxLines, textAlign = TextAlign.Center
         )
     }
 }
@@ -122,21 +123,22 @@ fun StatusPill(text: String, container: Color, content: Color, modifier: Modifie
 fun MomoxStatusPill(book: BookEntity, modifier: Modifier = Modifier) {
     val status = LocalStatusColors.current
     val scheme = MaterialTheme.colorScheme
-    if (book.isbn.isNotBlank() && book.momoxStatus == "AVAILABLE") {
-        val label = formatEuro((book.currentPriceCents ?: 0).toLong())
+    val offered = de.buchradar.app.domain.BookListQuery.offeredCents(book)
+    if (book.isbn.isNotBlank() && offered != null) {
+        val label = formatEuro(offered.toLong())
         StatusPill(label, status.successContainer, status.onSuccessContainer, modifier.semantics { contentDescription = "Momox-Ankauf: $label" }, strong = true)
         return
     }
     val error = book.isbn.isNotBlank() && book.momoxStatus == "ERROR"
     val label = when {
-        book.isbn.isBlank() -> "Ohne ISBN nicht prüfbar"
+        book.isbn.isBlank() -> de.buchradar.app.domain.BookListQuery.NO_ISBN_HINT
         book.momoxStatus == "NOT_AVAILABLE" -> "Kein Ankauf"
         error -> "Prüfung fehlgeschlagen"
         book.lastCheckedAt == null -> "Noch nicht geprüft"
         else -> "Bei Momox unbekannt"
     }
     val color = if (error) scheme.error else scheme.onSurfaceVariant
-    Row(modifier.semantics(mergeDescendants = true) { contentDescription = "Momox: $label" }, verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.semantics(mergeDescendants = true) { contentDescription = if (book.isbn.isBlank()) label else "Momox: $label" }, verticalAlignment = Alignment.CenterVertically) {
         Icon(if (error) Icons.Filled.Warning else Icons.Outlined.Info, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
         Text(label, Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelLarge, color = color, maxLines = 1)
     }
@@ -146,3 +148,9 @@ fun MomoxStatusPill(book: BookEntity, modifier: Modifier = Modifier) {
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     Text(text, modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
 }
+
+/** One visible minimum height (Material's 40 dp) for all filled, outlined, tonal and segmented buttons; touch targets stay 48 dp via minimumInteractiveComponentSize. */
+val ActionButtonHeight = androidx.compose.material3.ButtonDefaults.MinHeight
+
+/** Higher visible height for finding, searching and checking actions (search row, add candidate, Momox check, scan more). */
+val ImportantButtonHeight = 48.dp

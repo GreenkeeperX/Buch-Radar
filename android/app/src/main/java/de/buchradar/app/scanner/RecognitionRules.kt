@@ -7,36 +7,6 @@ import kotlin.math.abs
 internal fun foldOcr(value: String) = Normalizer.normalize(value.lowercase(Locale.ROOT), Normalizer.Form.NFD)
     .replace(Regex("\\p{Mn}+"), "").replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
 
-/** Compare with the first accepted sample as well as the previous one to prevent drift. */
-internal class RecognitionStability {
-    private var anchor = ""
-    private var previous = ""
-    private var since = 0L
-    private var count = 0
-    private var lastSeen = 0L
-    /** Word overlap needed between frames; shelves with many spines use a lower value. */
-    var minSimilarity = .90f
-    fun reset() { anchor = ""; previous = ""; since = 0; count = 0 }
-    fun observe(text: String, now: Long, imageSteady: Boolean, readable: Boolean): Boolean {
-        val key = foldOcr(text)
-        if (key.isBlank()) {
-            if (now - lastSeen > 1_500) reset()
-            return false
-        }
-        lastSeen = now
-        if (!imageSteady || !readable || similarity(anchor, key) < minSimilarity || similarity(previous, key) < minSimilarity) {
-            anchor = key; count = 1; since = now
-        } else count++
-        previous = key
-        return readable && imageSteady && count >= 5 && now - since >= 2_200
-    }
-    private fun similarity(a: String, b: String): Float {
-        if (a.isBlank() || b.isBlank()) return 0f
-        val aa = a.split(' ').toSet(); val bb = b.split(' ').toSet()
-        return aa.intersect(bb).size.toFloat() / aa.union(bb).size
-    }
-}
-
 internal data class OcrPiece(val text: String, val left: Float, val top: Float, val right: Float, val bottom: Float, val angle: Float) {
     val x get() = (left + right) / 2
     val y get() = (top + bottom) / 2

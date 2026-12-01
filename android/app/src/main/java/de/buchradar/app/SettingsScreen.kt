@@ -1,5 +1,7 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package de.buchradar.app
 
+import de.buchradar.app.ui.ActionButtonHeight
 import android.Manifest
 import android.os.Build
 import android.content.Context
@@ -22,6 +24,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -44,13 +49,17 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
     var automatic by remember { mutableStateOf(prefs.getBoolean("auto_check", false)) }
     var days by remember { mutableStateOf(prefs.getInt("auto_check_days", 7)) }
     var notifications by remember { mutableStateOf(prefs.getBoolean("notifications", false)) }
-    var every by remember { mutableStateOf(prefs.getBoolean("notify_every_result", false)) }
     var threshold by remember { mutableStateOf(if (prefs.getBoolean("notify_threshold", false)) prefs.getInt("notify_threshold_cents", 1000) else 0) }
     var log by remember { mutableStateOf(AppLog.read(context)) }
     var message by remember { mutableStateOf<String?>(null) }
     var importing by remember { mutableStateOf<List<BookEntity>?>(null) }
+    var importingMarks by remember { mutableStateOf<List<OfferMark>>(emptyList()) }
     var importBusy by remember { mutableStateOf(false) }
     var clearLog by remember { mutableStateOf(false) }
+    var logErrorsOnly by remember { mutableStateOf(false) }
+    var logAll by remember { mutableStateOf(false) }
+    val accessState = remember { AccessPageState() }
+    val testAccess = rememberAccessDialogs(accessState)
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         notifications = allowed; prefs.edit().putBoolean("notifications", allowed).apply()
     }
@@ -61,8 +70,9 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
     }
     val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
-            val result = catchingOperation { BookTransfer.preview(context, uri) }
-            importing = result.getOrNull()
+            val result = catchingOperation { BookTransfer.previewWithMarks(context, uri) }
+            importing = result.getOrNull()?.first
+            importingMarks = result.getOrNull()?.second.orEmpty()
             if (result.isFailure) message = result.exceptionOrNull()?.message ?: "Sicherung nicht lesbar."
         }
     }
@@ -75,9 +85,9 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
         }
     }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        BackHandler { if (page == "settings") onClose() else page = "settings" }
-        Scaffold(modifier = Modifier.fillMaxSize().safeDrawingPadding(), topBar = { TopAppBar(title = { Text(when(page) { "log" -> "Diagnose"; "privacy" -> "Datenschutz"; else -> "Einstellungen" }) }, navigationIcon = {
-            IconButton(onClick = { if (page == "settings") onClose() else page = "settings" }) {
+        BackHandler { if (page == "settings") onClose() else page = if (page == "access") "log" else "settings" }
+        Scaffold(modifier = Modifier.fillMaxSize().safeDrawingPadding(), topBar = { TopAppBar(title = { Text(when(page) { "log" -> "Diagnose"; "privacy" -> "Datenschutz"; "access" -> "Zugänge"; "buyers" -> "Weitere Ankäufer"; else -> "Einstellungen" }) }, navigationIcon = {
+            IconButton(onClick = { if (page == "settings") onClose() else page = if (page == "access") "log" else "settings" }) {
                 Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
             }
         }) }) { padding ->
@@ -91,52 +101,100 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                             val options = listOf("system" to "System", "light" to "Hell", "dark" to "Dunkel")
                             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                                 options.forEachIndexed { index, (key, label) ->
-                                    SegmentedButton(selected = (theme.takeIf { it == "light" || it == "dark" } ?: "system") == key,
+                                    SegmentedButton(modifier = Modifier.heightIn(min = ActionButtonHeight), selected = (theme.takeIf { it == "light" || it == "dark" } ?: "system") == key,
                                         onClick = { onTheme(key); prefs.edit().putString("theme", key).apply() },
                                         shape = SegmentedButtonDefaults.itemShape(index, options.size)) { Text(label) }
                                 }
                             }
                         }
                         item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Automatische Prüfung") }
-                        item { SwitchRow("Regelmäßig Momox prüfen", automatic) { automatic = it; prefs.edit().putBoolean("auto_check", it).apply(); MomoxWorkScheduler.configure(context, it, days) } }
+                        item { SwitchRow("Regelmäßig alle Quellen prüfen", automatic) { automatic = it; prefs.edit().putBoolean("auto_check", it).apply(); MomoxWorkScheduler.configure(context, it, days); if (it) BooklookerRefresh.schedule(context) } }
                         if (automatic) {
                             item { ChoiceMenu(if(days == 1) "Täglich" else "Wöchentlich", listOf("1" to "Täglich", "7" to "Wöchentlich")) { days = it.toInt(); prefs.edit().putInt("auto_check_days", days).apply(); MomoxWorkScheduler.configure(context, true, days) } }
-                            item { Text("Android startet die Prüfung bei verfügbarer Verbindung. Der genaue Zeitpunkt kann variieren.", style = MaterialTheme.typography.bodyMedium) }
+                            item { Text("Gilt für Momox und alle eingeschalteten weiteren Quellen. Android startet die Prüfung bei verfügbarer Verbindung; der genaue Zeitpunkt kann variieren.", style = MaterialTheme.typography.bodyMedium) }
                         }
                         item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Benachrichtigungen") }
-                        item { SwitchRow("Ergebnisse automatisch melden", notifications) { enabled ->
+                        item { SwitchRow("Melden, wenn neue Bücher ankaufbar sind oder die Schwelle erreicht ist", notifications) { enabled ->
                             if (enabled && Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                             else { notifications = enabled; prefs.edit().putBoolean("notifications", enabled).apply() }
                         } }
                         if (notifications) {
-                            item { ChoiceMenu(if(every) "Jeden Abschluss melden" else "Nur geänderte Ergebnisse", listOf("changes" to "Nur geänderte Ergebnisse", "every" to "Jeden Abschluss melden")) { every = it == "every"; prefs.edit().putBoolean("notify_every_result", every).apply() } }
                             item { ChoiceMenu(if(threshold == 0) "Ohne Mindestwert" else "Ab ${threshold / 100} €", listOf("0" to "Ohne Mindestwert", "1000" to "Ab 10 €", "1500" to "Ab 15 €")) { threshold = it.toInt(); prefs.edit().putBoolean("notify_threshold", threshold > 0).putInt("notify_threshold_cents", threshold).apply() } }
-                            item { Text("10 €: Mindestankaufswert. Die Momox-Bücherseite nennt 15 € für Abholung. Maßgeblich sind die Bedingungen beim Verkauf. Prüfprobleme werden unabhängig vom Mindestwert gemeldet.", style = MaterialTheme.typography.bodyMedium) }
+                            item { Text("10 €: Mindestankaufswert. Die Momox-Bücherseite nennt 15 € für Abholung. Maßgeblich sind die Bedingungen beim Verkauf. Klappt die Prüfung wiederholt nicht, meldet die App das einmal, unabhängig vom Mindestwert.", style = MaterialTheme.typography.bodyMedium) }
                             if (!automatic) item { Text("Für automatische Meldungen auch die regelmäßige Prüfung einschalten.") }
                             if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) item { Text("Android blockiert Benachrichtigungen für diese App.", color = MaterialTheme.colorScheme.error) }
                         }
+                        item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Ankäufer") }
+                        item {
+                            val on = de.buchradar.app.network.Buyers.all.count { prefs.getBoolean(it.prefKey, false) }
+                            val all = de.buchradar.app.network.Buyers.all.size
+                            val status = de.buchradar.app.ui.LocalStatusColors.current
+                            // All on green, some amber, none grey "aus" (not red: switching off is no error).
+                            val (detail, color) = when (on) {
+                                0 -> "aus" to MaterialTheme.colorScheme.onSurfaceVariant
+                                all -> "alle $all eingeschaltet" to status.success
+                                else -> "$on von $all eingeschaltet" to status.caution
+                            }
+                            NavRow("Weitere Ankäufer vergleichen", detail, detailColor = color) { page = "buyers" }
+                        }
+                        item { HorizontalDivider(); SourcesSummary(context) }
                         item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Datensicherung") }
                         item { Text("Die Sicherung enthält deine Bücher und den Verkaufsstatus. Angebote werden nach dem Import neu geprüft.") }
-                        item { OutlinedButton(onClick = { export.launch("buecher-radar.json") }, modifier = Modifier.fillMaxWidth()) { Text("Bücherliste sichern") } }
-                        item { OutlinedButton(onClick = { import.launch(arrayOf("application/json", "text/plain")) }, modifier = Modifier.fillMaxWidth()) { Text("Sicherung importieren") } }
-                        item { HorizontalDivider(); NavRow("Diagnose und Protokoll") { log = AppLog.read(context); page = "log" } }
+                        item { OutlinedButton(onClick = { export.launch("buecher-radar.json") }, modifier = Modifier.fillMaxWidth().heightIn(min = ActionButtonHeight)) { Text("Bücherliste sichern") } }
+                        item { OutlinedButton(onClick = { import.launch(arrayOf("application/json", "text/plain")) }, modifier = Modifier.fillMaxWidth().heightIn(min = ActionButtonHeight)) { Text("Sicherung importieren") } }
+                        item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Technik und Hilfe") }
+                        item { NavRow("Diagnose und Protokoll") { log = AppLog.read(context); page = "log" } }
                         item { NavRow("Datenschutz und Datenquellen") { page = "privacy" } }
                         item { Text("Bücher-Radar ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", Modifier.padding(top = 8.dp, bottom = 24.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
-                    "log" -> {
-                        item { Text("Begrenztes lokales Protokoll ohne Kameraaufnahmen. Vor dem Weitergeben prüfen.") }
-                        item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { log = AppLog.read(context) }) { Text("Aktualisieren") }
-                            TextButton(onClick = { clearLog = true }) { Text("Leeren") }
-                        } }
-                        item { OutlinedButton(onClick = { exportLog.launch("buecher-radar-diagnose.txt") }) { Text("Protokoll speichern") } }
-                        items(log.withIndex().toList(), key = { it.index }) { Text(it.value, style = MaterialTheme.typography.bodyMedium) }
+                    "buyers" -> {
+                        item { Text("Diese Ankäufer fragt die App höchstens einmal täglich mit den ISBNs deiner unverkauften Bücher ab. Sie bieten keine offizielle Schnittstelle; bei einer Sperre pausiert die App die Quelle von selbst.", style = MaterialTheme.typography.bodyMedium) }
+                        de.buchradar.app.network.Buyers.all.sortedBy { it.label.lowercase() }.forEach { buyer ->
+                            item(key = "buyer_${buyer.id}") {
+                                var on by remember { mutableStateOf(prefs.getBoolean(buyer.prefKey, false)) }
+                                SwitchRow(buyer.label, on) { on = it; prefs.edit().putBoolean(buyer.prefKey, it).apply(); if (it) BooklookerRefresh.schedule(context, now = true) }
+                            }
+                        }
                     }
+                    "log" -> {
+                        item { NavRow("Zugänge", "${de.buchradar.app.access.Access.entries.count { de.buchradar.app.access.AccessKeys.origin(it) != de.buchradar.app.access.AccessOrigin.NONE }} von ${de.buchradar.app.access.Access.entries.size} eingerichtet") { page = "access" } }
+                        item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Protokoll"); Text("Lokal, ohne Kameraaufnahmen und ohne Zugangswerte. Vor dem Weitergeben prüfen.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(modifier = Modifier.heightIn(min = ActionButtonHeight), onClick = { log = AppLog.read(context) }) { Text("Aktualisieren") }
+                            OutlinedButton(modifier = Modifier.heightIn(min = ActionButtonHeight), onClick = { exportLog.launch("buecher-radar-diagnose.txt") }) { Text("Speichern") }
+                            TextButton(modifier = Modifier.heightIn(min = ActionButtonHeight), onClick = { clearLog = true }) { Text("Leeren") }
+                        } }
+                        item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(selected = !logErrorsOnly, onClick = { logErrorsOnly = false }, label = { Text("Alle") }, modifier = Modifier.heightIn(min = 40.dp))
+                            FilterChip(selected = logErrorsOnly, onClick = { logErrorsOnly = true }, label = { Text("Nur Probleme") }, modifier = Modifier.heightIn(min = 40.dp))
+                        } }
+                        val filtered = if (logErrorsOnly) log.filter(SourceHealth::isProblem) else log
+                        val visible = if (logAll) filtered else filtered.take(LOG_PREVIEW)
+                        if (filtered.isEmpty()) item { Text(if (logErrorsOnly) "Keine Probleme protokolliert." else "Das Protokoll ist leer.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        items(visible.withIndex().toList(), key = { "log_" + it.index }) { (_, line) -> LogRow(line) }
+                        if (filtered.size > LOG_PREVIEW) item {
+                            TextButton(onClick = { logAll = !logAll }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (logAll) "Weniger anzeigen" else "Alle ${filtered.size} Einträge anzeigen") }
+                        }
+                    }
+                    "access" -> accessPage(accessState, testAccess)
                     "privacy" -> {
-                        item { de.buchradar.app.ui.SectionTitle("Kamera"); Text("Barcode und Text werden auf dem Gerät erkannt. Kamerabilder werden nicht hochgeladen. Für den Cover-Test lädt die App Katalogbilder und vergleicht sie lokal.") }
-                        item { de.buchradar.app.ui.SectionTitle("Online-Suche"); Text("Suchtext oder ISBN werden an Open Library, Google Books und bei Bedarf die Deutsche Nationalbibliothek gesendet. Die Dienste erhalten dabei auch die Netzwerkadresse. Momox erhält die zu prüfende ISBN. Suche und Ankaufspreise benötigen Internet.") }
-                        item { de.buchradar.app.ui.SectionTitle("Deine Daten"); Text("Die Bücherliste bleibt lokal. Offene Regal-Funde werden mit erkanntem Text und Katalogtreffern lokal gespeichert, ohne Kameraaufnahmen. Sie sind nicht Teil des Bücherlisten-Exports oder der Systemsicherung. Android kann Einstellungen gemäß deinen Geräteoptionen sichern. Bücherliste, Diagnose und offene Prüfaufträge sind von der Systemsicherung ausgeschlossen. Für einen Gerätewechsel bitte die Bücherliste exportieren und auf dem neuen Gerät importieren. Exportierte Bücherlisten enthalten deinen privaten Bestand.") }
+                        item { de.buchradar.app.ui.SectionTitle("Kamera"); Text("Barcode und Text werden auf dem Gerät erkannt. Kamerabilder werden nicht hochgeladen. Bei einem einzelnen Buch vergleicht die App das Foto auf dem Gerät mit den Katalogcovern der Treffer (OpenCV, Apache-2.0); das Foto wird danach verworfen. Findet die Suche nichts Passendes, liest die App den Titel zusätzlich mit Tesseract (Apache-2.0) für alte Schriften, ebenfalls nur auf dem Gerät.") }
+                        item { de.buchradar.app.ui.SectionTitle("Online-Suche"); Text("Suchtext oder ISBN werden an Open Library, Google Books und bei Bedarf die Deutsche Nationalbibliothek gesendet. Die Dienste erhalten dabei auch die Netzwerkadresse. Momox erhält die zu prüfende ISBN. Eingeschaltete weitere Quellen (Bookbot, Buchlando, Buchmaxe, BUONO, Kleinanzeigen, rebuy, Studibuch, Werzahltmehr) erhalten einmal täglich die ISBNs deiner unverkauften Bücher, booklooker und eBay (jeweils mit eingetragenem Zugang) ebenso. Suche und Ankaufspreise benötigen Internet.") }
+                        item { de.buchradar.app.ui.SectionTitle("Deine Daten"); Text("Die Bücherliste bleibt lokal. Offene Regal-Funde werden mit erkanntem Text und Katalogtreffern lokal gespeichert, ohne Kameraaufnahmen. Sie sind nicht Teil des Bücherlisten-Exports oder der Systemsicherung. Android kann Einstellungen gemäß deinen Geräteoptionen sichern. Bücherliste, Diagnose, offene Prüfaufträge und eingetragene Zugänge sind von der Systemsicherung ausgeschlossen. Für einen Gerätewechsel bitte die Bücherliste exportieren und auf dem neuen Gerät importieren. Exportierte Bücherlisten enthalten deinen privaten Bestand.") }
                         item { de.buchradar.app.ui.SectionTitle("Ankauf"); Text("Bücher-Radar verkauft keine Bücher automatisch. Ein angezeigtes Angebot ersetzt nicht die Prüfung von Ausgabe und Zustand beim Verkaufsabschluss bei Momox.") }
+                        item {
+                            // License texts of bundled third-party components ship inside the app.
+                            de.buchradar.app.ui.SectionTitle("Lizenzen")
+                            val notice = remember { runCatching { context.assets.open("licenses/NOTICE.txt").bufferedReader().use { it.readText() } }.getOrDefault("") }
+                            var showTexts by rememberSaveable { mutableStateOf(false) }
+                            Text(notice.trim())
+                            TextButton(onClick = { showTexts = !showTexts }) { Text(if (showTexts) "Lizenztexte ausblenden" else "Lizenztexte anzeigen") }
+                            if (showTexts) Text(remember {
+                                listOf("APACHE-2.0.txt", "LEPTONICA.txt", "LIBPNG.txt", "LIBJPEG-TURBO.md").joinToString("\n\n") { name ->
+                                    "— $name —\n" + runCatching { context.assets.open("licenses/$name").bufferedReader().use { it.readText() } }.getOrDefault("")
+                                }
+                            }, style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
             }
@@ -144,7 +202,7 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
         importing?.let { rows -> AlertDialog(onDismissRequest = { importing = null }, title = { Text("${rows.size} Bücher importieren?") }, text = { Text("Vorhandene ISBNs bleiben unverändert. Neue Bücher werden ergänzt; Ankaufspreise anschließend neu prüfen.") }, confirmButton = {
             TextButton(enabled = !importBusy, onClick = { importBusy = true; scope.launch {
                 val db = BuchRadarDatabase.get(context)
-                val result = catchingOperation { db.withTransaction { rows.count { db.bookDao().insert(it) != -1L } } }
+                val result = catchingOperation { db.withTransaction { rows.count { db.bookDao().insert(it) != -1L }.also { importingMarks.forEach { m -> db.bookDao().setOfferMark(m) } } } }
                 message = result.fold({ "$it Bücher ergänzt." }, { "Import fehlgeschlagen; es wurden keine Bücher verändert." }); importing = null; importBusy = false
             } }) { Text("Importieren") }
         }, dismissButton = { TextButton(onClick = { importing = null }) { Text("Abbrechen") } }) }
@@ -164,7 +222,7 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
 private fun ChoiceMenu(label: String, choices: List<Pair<String, String>>, onChange: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth()) {
-        OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth().heightIn(min = ActionButtonHeight)) {
             Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             Icon(androidx.compose.material.icons.Icons.Filled.ArrowDropDown, contentDescription = null)
         }
@@ -178,10 +236,94 @@ private fun ChoiceMenu(label: String, choices: List<Pair<String, String>>, onCha
 }
 
 @Composable
-private fun NavRow(label: String, onClick: () -> Unit) {
+private fun NavRow(label: String, detail: String? = null, detailColor: androidx.compose.ui.graphics.Color? = null, onClick: () -> Unit) {
     // Aligned with section titles and body text (no extra ListItem inset).
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+            detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = detailColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = if (detailColor != null) androidx.compose.ui.text.font.FontWeight.SemiBold else null) }
+        }
         Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
     }
 }
+
+/** "Quellen: in Ordnung" / "Quellen: 1 Problem" with a dot; opens to one row per source in use. */
+@Composable
+private fun SourcesSummary(context: Context) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val states = SourceHealth.SOURCES.map { (id, name) -> Triple(id, name, SourceHealth.read(context, id)) }
+    var ages by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    LaunchedEffect(open) {
+        if (open) ages = catchingOperation { BuchRadarDatabase.get(context).bookDao().oldestPerSource() }.getOrDefault(emptyList())
+            .groupBy { if (it.source.startsWith("wzm-")) "werzahltmehr" else it.source }.mapValues { (_, v) -> v.minOf { it.oldest } }
+    }
+    val used = states.filter { it.third.attemptAt != null }
+    val problems = used.count { it.third.failure != null }
+    val status = de.buchradar.app.ui.LocalStatusColors.current
+    val color = when { used.isEmpty() -> MaterialTheme.colorScheme.outline; problems > 0 -> MaterialTheme.colorScheme.error; else -> status.success }
+    val text = when { used.isEmpty() -> "Quellen: noch keine Abfrage"; problems == 0 -> "Quellen: in Ordnung"; problems == 1 -> "Quellen: 1 Problem"; else -> "Quellen: $problems Probleme" }
+    Column {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClickLabel = if (open) "Zuklappen" else "Aufklappen") { open = !open },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(14.dp).clip(androidx.compose.foundation.shape.CircleShape).background(color))
+            Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Icon(androidx.compose.material.icons.Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.graphicsLayer { rotationZ = if (open) 180f else 0f })
+        }
+        if (open) used.forEach { (id, name, state) -> SourceRow(id, name, state, ages[id]) }
+    }
+}
+
+/** Compact source status: coloured dot (green ok, red failure, grey unused), name, short text. */
+@Composable
+private fun SourceRow(id: String, name: String, state: SourceHealth.State, oldest: Long? = null) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var paused by remember(id) { mutableStateOf(de.buchradar.app.network.SourceGuard.pausedUntil(context, id).takeIf { it > System.currentTimeMillis() }) }
+    val status = de.buchradar.app.ui.LocalStatusColors.current
+    val format = remember { java.text.SimpleDateFormat("dd.MM. HH:mm", java.util.Locale.GERMANY) }
+    val (color, text) = when {
+        state.attemptAt == null -> MaterialTheme.colorScheme.outline to "nicht genutzt"
+        state.failure == null -> status.success to "in Ordnung · ${format.format(java.util.Date(state.attemptAt))}"
+        else -> MaterialTheme.colorScheme.error to "${state.failure} · ${format.format(java.util.Date(state.attemptAt))}"
+    }
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(12.dp).clip(androidx.compose.foundation.shape.CircleShape).background(color))
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.bodyLarge)
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (state.failure != null && state.successAt != null) Text("zuletzt erfolgreich ${format.format(java.util.Date(state.successAt))}",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            oldest?.let { at ->
+                val days = ((System.currentTimeMillis() - at) / 86_400_000L).toInt()
+                Text("ältester Stand: " + when (days) { 0 -> "heute"; 1 -> "vor 1 Tag"; else -> "vor $days Tagen" },
+                    style = MaterialTheme.typography.bodyMedium, color = if (days > 3) de.buchradar.app.ui.LocalStatusColors.current.caution else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            paused?.let { until ->
+                Text("pausiert bis ${format.format(java.util.Date(until))}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // A block (captcha, IP lock) can be cleared by hand in the browser; the app takes nothing over from there.
+                de.buchradar.app.domain.ExternalLinks.home(id)?.let { url ->
+                    var ask by remember { mutableStateOf(false) }
+                    TextButton(onClick = { ask = true }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Seite im Browser öffnen") }
+                    if (ask) ExternalLinkDialog(name, url, null) { ask = false }
+                }
+                TextButton(onClick = { de.buchradar.app.network.SourceGuard.resume(context, id); paused = null; BooklookerRefresh.schedule(context, now = true) },
+                    modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Jetzt erneut versuchen") }
+            }
+        }
+    }
+}
+
+/** One log line: time small above the message, problems in the error colour. */
+@Composable
+private fun LogRow(line: String) {
+    val time = line.take(19).takeIf { it.length == 19 && it[2] == '.' }
+    val message = if (time != null) line.drop(19).trim() else line
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        time?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        Text(message, style = MaterialTheme.typography.bodyMedium, color = if (SourceHealth.isProblem(line)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+private const val LOG_PREVIEW = 20
+

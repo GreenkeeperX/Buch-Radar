@@ -1,4 +1,6 @@
 <full-backup-content>
     <exclude domain="database" path="." />
     <exclude domain="sharedpref" path="buchradar_diagnostics.xml" />
+    <exclude domain="sharedpref" path="buchradar_access.xml" />
+    <exclude domain="sharedpref" path="buchradar_kleinanzeigen.xml" />
 </full-backup-content>

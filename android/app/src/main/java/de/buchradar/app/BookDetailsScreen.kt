@@ -1,5 +1,9 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package de.buchradar.app
 
+import de.buchradar.app.ui.ActionButtonHeight
+import de.buchradar.app.ui.ImportantButtonHeight
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -16,9 +20,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.buchradar.app.data.BookEntity
 import de.buchradar.app.data.BuchRadarDatabase
@@ -51,12 +57,49 @@ fun BookDetailsScreen(
     val history by dao.observeHistory(book.isbn).collectAsState(initial = emptyList())
     val pending by dao.observePendingIsbns().collectAsState(initial = emptyList())
     val queued = book.isbn.isNotBlank() && book.isbn in pending
+    val ebay = remember { de.buchradar.app.network.EbayPriceSource.forApp(context) }
+    val offer = de.buchradar.app.domain.BookListQuery.offeredCents(book)
+    var ebayHint by remember(book.isbn) { mutableStateOf<String?>(null) }
+    val ebayRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_EBAY).collectAsState(initial = emptyList())
+    val ebayRow = ebayRows.firstOrNull { book.isbn.isNotBlank() && it.isbn == book.isbn }
+    LaunchedEffect(book.isbn, offer, book.lastCheckedAt, ebayRow?.id) {
+        // The regular check stores eBay like the other marketplaces; only books it has not reached yet ask live.
+        val stored = ebayRow?.let { row -> row.priceCents?.let { de.buchradar.app.network.EbayPriceHint.Summary(row.offers ?: 0, it, it, it) } }
+        ebayHint = if (ebay.enabled && book.soldAt == null && book.lastCheckedAt != null &&
+            de.buchradar.app.network.EbayPriceHint.worthAsking(book.isbn.isNotBlank(), offer))
+            de.buchradar.app.network.EbayPriceHint.hint(if (ebayRow != null) stored
+                else de.buchradar.app.domain.catchingOperation { ebay.summary(book.isbn) }.getOrNull(), offer) else null
+    }
+    val booklookerRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER).collectAsState(initial = emptyList())
+    val booklookerRow = booklookerRows.firstOrNull { book.isbn.isNotBlank() && it.isbn == book.isbn && it.status != "INVALID" }
+    val similarRow = booklookerRows.firstOrNull { book.isbn.isBlank() && it.isbn == de.buchradar.app.network.Booklooker.bookKey(book.id) }
+    val bookbotRows by dao.observeLatest("bookbot").collectAsState(initial = emptyList())
+    val buonoRows by dao.observeLatest("buono").collectAsState(initial = emptyList())
+    val kleinanzeigenRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_KLEINANZEIGEN).collectAsState(initial = emptyList())
+    val offerMarks by dao.observeOfferMarks().collectAsState(initial = emptyList())
+    val buyerHistory by dao.observeOtherHistory(book.isbn).collectAsState(initial = emptyList())
+    val buyerRows by dao.observeLatestBuyers().collectAsState(initial = emptyList())
+    val bookBuyerRows = buyerRows.filter { book.isbn.isNotBlank() && it.isbn == book.isbn }.let { rows ->
+        val keep = de.buchradar.app.domain.BuyerMerge.keep(rows.map { de.buchradar.app.domain.BuyerMerge.Row(it.source, it.seenAt, it.source.startsWith("wzm-")) }, System.currentTimeMillis())
+        rows.filter { it.source in keep }
+    }
+        .sortedWith(compareByDescending<de.buchradar.app.data.CheckHistory> { it.priceCents ?: -1 }.thenBy { it.source })
+    var booklookerSimilar by remember(book.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(book.id, book.title, book.author) {
+        booklookerSimilar = if (book.isbn.isBlank() && book.soldAt == null)
+            de.buchradar.app.domain.catchingOperation { de.buchradar.app.network.BooklookerSimilar.line(context, book) }.getOrNull() else null
+    }
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(false) }
+    var showAllHistory by remember(book.id) { mutableStateOf(false) }
+    var linkTarget by remember { mutableStateOf<de.buchradar.app.domain.ExternalLinks.Link?>(null) }
+    // Shown sources of chart and history; only a view, the best offer above never depends on it.
+    var hiddenSources by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(setOf<String>()) }
     var message by remember { mutableStateOf<String?>(null) }
     val scheme = MaterialTheme.colorScheme
     val status = LocalStatusColors.current
     BackHandler(onBack = onClose)
+    linkTarget?.let { ExternalLinkDialog(it, book.isbn.ifBlank { null }) { linkTarget = null } }
     Box(Modifier.fillMaxSize().background(scheme.surface)) {
         Scaffold(modifier = Modifier.fillMaxSize().safeDrawingPadding(), topBar = {
             TopAppBar(title = { Text("Buchdetails") }, navigationIcon = {
@@ -86,29 +129,117 @@ fun BookDetailsScreen(
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(book.title ?: "Unbekannter Titel", style = MaterialTheme.typography.headlineSmall)
                             book.author?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = scheme.onSurfaceVariant) }
-                            Text(if (book.isbn.isBlank()) "Keine ISBN – manuell erfasst" else "ISBN ${BookInputFormat.displayIsbn(book.isbn)}", style = MaterialTheme.typography.bodyLarge)
                             book.publicationYear?.let { Text("Erscheinungsjahr $it", style = MaterialTheme.typography.bodyMedium) }
                             MomoxStatusPill(book)
                             book.lastCheckedAt?.let { Text("Stand ${formatDateTime(it)}", style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant) }
                         }
                     }
                 }
+                if (book.isbn.isNotBlank()) item {
+                    Text(BookInputFormat.screenIsbn(book.isbn), modifier = Modifier.fillMaxWidth(),
+                        style = MaterialTheme.typography.bodyLarge, softWrap = false, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (book.isbn.isNotBlank() && book.momoxStatus == "UNKNOWN" && book.lastCheckedAt != null && book.lastAttemptStatus != "ERROR") item {
+                    InfoBanner("Momox kann diese ISBN keinem Artikel zuordnen. Prüfe, ob ISBN und Ausgabe stimmen; sonst kauft Momox dieses Buch nicht an.")
+                }
+                // Buyers: summary of the best confirmed price, then one line per buyer sorted by amount (traffic-light colours).
+                if (book.isbn.isNotBlank() && book.soldAt == null) {
+                    val momoxOffer = BuyerOffer("Momox", book.currentPriceCents?.takeIf { book.momoxStatus == "AVAILABLE" && it > 0 }, book.lastCheckedAt, null, source = "momox")
+                    val marks = offerMarks.filter { it.isbn == book.isbn }
+                    val statuses = de.buchradar.app.domain.OfferCheck.statuses(
+                        listOf(de.buchradar.app.domain.OfferCheck.Offer("momox", momoxOffer.cents)) +
+                            bookBuyerRows.map { de.buchradar.app.domain.OfferCheck.Offer(it.source, it.priceCents.takeIf { _ -> it.status == "BUYS" }) },
+                        marks.filter { it.mark == de.buchradar.app.data.OfferMark.IGNORE }.map { it.source }.toSet(),
+                        marks.filter { it.mark == de.buchradar.app.data.OfferMark.CONFIRM }.associate { it.source to it.priceCents },
+                        booklookerRow?.takeIf { (it.offers ?: 0) > 0 }?.priceCents)
+                    val others = bookBuyerRows.map { row ->
+                        BuyerOffer((row.buyer ?: de.buchradar.app.network.Buyers.label(row.source)) + if (row.source.startsWith("wzm-")) " (über Werzahltmehr)" else "",
+                            row.priceCents.takeIf { row.status == "BUYS" },
+                            row.seenAt, BooklookerRefresh.minCents(context, row.source), unknown = row.status == "UNKNOWN",
+                            source = row.source, check = statuses[row.source] ?: de.buchradar.app.domain.OfferCheck.Status.OK,
+                            totalCents = buyerRows.filter { it.source == row.source && it.status == "BUYS" }.sumOf { it.priceCents ?: 0 })
+                    }
+                    val interval = BooklookerRefresh.intervalMillis(context)
+                    val offers = (listOf(momoxOffer.copy(check = statuses["momox"] ?: de.buchradar.app.domain.OfferCheck.Status.OK)) + others)
+                        .map { it.copy(stale = it.at != null && de.buchradar.app.domain.Staleness.stale(it.at, System.currentTimeMillis(), interval)) }.sortedWith(
+                        compareByDescending<BuyerOffer> { it.cents ?: -1 }.thenBy { it.unknown }.thenBy { it.at == null })
+                    val bestCents = offers.filter { it.check == de.buchradar.app.domain.OfferCheck.Status.OK && !it.stale }.mapNotNull { it.cents }.filter { it > 0 }.maxOrNull()
+                    item { HorizontalDivider(); SectionTitle("Ankäufer") }
+                    item { OfferSummary(offers) }
+                    // Where the sales plan puts this book, with the reason when that is not its single best offer.
+                    de.buchradar.app.domain.SalesPlan.current?.let { plan ->
+                        val planned = plan.assignments[book.id]
+                        val single = offers.filter { (it.cents ?: 0) > 0 && it.check == de.buchradar.app.domain.OfferCheck.Status.OK && !it.stale }.maxByOrNull { it.cents!! }
+                        val text = when {
+                            planned == null -> null
+                            single != null && single.source != planned.buyer ->
+                                "Im Verkaufsplan: bei ${de.buchradar.app.domain.SalesPlan.labels[planned.buyer] ?: planned.buyer} – ${single.name} zahlt mehr, erreicht aber den Mindestwert nicht."
+                            else -> "Im Verkaufsplan: bei ${de.buchradar.app.domain.SalesPlan.labels[planned.buyer] ?: planned.buyer}."
+                        }
+                        if (text != null) item { Text(text, style = MaterialTheme.typography.bodyMedium) }
+                    }
+                    bookbotRows.firstOrNull { it.isbn == book.isbn }?.let { row -> de.buchradar.app.network.Bookbot.detail(row.detail)?.let { line ->
+                        item { Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    } }
+                    items(offers, key = { "offer_" + it.name }) { offer ->
+                        BuyerOfferRow(offer, bestCents, onOpen = de.buchradar.app.domain.ExternalLinks.forSource(offer.source, offer.name.substringBefore(" (über"), book.isbn.ifBlank { null }, book.title, book.author)
+                            ?.let { link -> { linkTarget = link } }, onMark = { mark ->
+                            scope.launch {
+                                if (mark == null) dao.clearOfferMark(book.isbn, offer.source)
+                                else dao.setOfferMark(de.buchradar.app.data.OfferMark(book.isbn, offer.source, mark, offer.cents))
+                            }
+                        })
+                    }
+                    // Bonavendi cannot be read by the app (below the buyer list); this only opens its public comparison in the browser.
+                    item {
+                        TextButton(onClick = { linkTarget = de.buchradar.app.domain.ExternalLinks.forSource("bonavendi", "Bonavendi", book.isbn, book.title, book.author) },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Bei Bonavendi vergleichen") }
+                    }
+                }
+                // Marketplaces: asking prices of other sellers, never a confirmed sale.
+                val booklookerLine = booklookerRow?.let { row ->
+                    de.buchradar.app.network.Booklooker.detail(de.buchradar.app.network.Booklooker.Overview(row.offers ?: 0, row.offers ?: 0, row.priceCents)) +
+                        " Stand " + java.text.SimpleDateFormat("dd.MM.", java.util.Locale.GERMANY).format(java.util.Date(row.seenAt))
+                } ?: similarRow?.let { row ->
+                    if ((row.offers ?: 0) > 0 && row.priceCents != null) de.buchradar.app.network.Booklooker.similarDetail(row.offers ?: 0, row.priceCents) +
+                        " Stand " + java.text.SimpleDateFormat("dd.MM.", java.util.Locale.GERMANY).format(java.util.Date(row.seenAt))
+                    else "Bei booklooker derzeit keine Angebote mit gleichem Titel und Autor."
+                } ?: booklookerSimilar
+                val kleinanzeigenLine = kleinanzeigenRows.firstOrNull { it.isbn == book.isbn.ifBlank { de.buchradar.app.network.Booklooker.bookKey(book.id) } }?.let { row ->
+                    de.buchradar.app.network.Kleinanzeigen.Summary.decode(row.detail)?.let(de.buchradar.app.network.Kleinanzeigen::detail)
+                        ?: "Bei Kleinanzeigen derzeit keine passenden Anzeigen."
+                }
+                val buonoLine = buonoRows.firstOrNull { it.isbn == book.isbn && book.isbn.isNotBlank() }?.let { de.buchradar.app.network.Buono.detail(it.detail) }
+                val marketLines = listOfNotNull(booklookerLine?.let { "booklooker" to it }, kleinanzeigenLine?.let { "kleinanzeigen" to it },
+                    buonoLine?.let { "buono" to it }, ebayHint?.let { "ebay" to it })
+                if (book.soldAt == null && marketLines.isNotEmpty()) {
+                    item { SectionTitle(if (book.isbn.isBlank()) "Marktplätze (ähnliche Angebote)" else "Marktplätze (Angebotspreise)") }
+                    items(marketLines) { (source, line) ->
+                        val name = when (source) { "booklooker" -> "booklooker"; "kleinanzeigen" -> "Kleinanzeigen"; "buono" -> "BUONO"; else -> "eBay" }
+                        val link = de.buchradar.app.domain.ExternalLinks.forSource(source, name, book.isbn.ifBlank { null }, book.title, book.author)
+                        MarketplaceLine(line, name, link?.let { l -> { linkTarget = l } })
+                    }
+                }
                 if (book.lastAttemptStatus == "ERROR") item {
                     InfoBanner("Letzte Prüfung fehlgeschlagen" + (book.lastError?.let { ": $it" } ?: "") + ". Das ältere Ergebnis bleibt erhalten.")
                 }
                 item {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // From 130 % font the two actions stack at full width; side by side their labels broke inside words.
+                    val stacked = LocalConfiguration.current.fontScale >= 1.3f
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = if (stacked) 1 else 2) {
                         if (book.soldAt == null) FilledTonalButton(
                             enabled = book.isbn.isNotBlank() && !queued,
                             onClick = { scope.launch {
                                 message = if (catchingOperation { MomoxCheckCoordinator.enqueue(context, listOf(book)) }.isSuccess) "Prüfung eingereiht. Das Ergebnis erscheint hier." else "Prüfung konnte nicht gestartet werden."
                             } },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).heightIn(min = ImportantButtonHeight)
                         ) {
                             Icon(Icons.Filled.Refresh, null, Modifier.padding(end = 6.dp))
                             Text(if (queued) "Wird geprüft …" else "Momox prüfen")
                         }
-                        OutlinedButton(enabled = !loading && book.isbn.isNotBlank(), modifier = Modifier.weight(1f), onClick = { scope.launch {
+                        OutlinedButton(enabled = !loading && book.isbn.isNotBlank(), modifier = Modifier.weight(1f).heightIn(min = ActionButtonHeight), onClick = { scope.launch {
                             loading = true
                             val result = catchingOperation {
                                 val report = CatalogAccess.report { BookCatalog.findByIsbn(book.isbn) }
@@ -132,21 +263,47 @@ fun BookDetailsScreen(
                     }
                 }
                 message?.let { item { InfoBanner(it, onDismiss = { message = null }) } }
-                item { HorizontalDivider(); SectionTitle("Prüfverlauf") }
-                if (history.isEmpty()) item { Text("Noch kein gespeicherter Verlauf. Neue Prüfungen erscheinen hier.", color = scheme.onSurfaceVariant) }
-                items(history, key = { it.id }) { check ->
-                    Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+                item { HorizontalDivider(); SectionTitle("Preisverlauf") }
+                // Best offer so far and when it was last reached, from the stored checks.
+                de.buchradar.app.domain.BestPrice.of(history, de.buchradar.app.domain.BookListQuery.offeredCents(book))?.let { best ->
+                    item { BestPriceMark(best, long = true) }
+                }
+                val series = priceSeries(history, buyerHistory)
+                if (history.isNotEmpty() || buyerHistory.isNotEmpty()) item { PriceChart(series, hiddenSources) { hiddenSources = it } }
+                val sourceNames = series.associate { it.id to it.label }
+                if (history.isEmpty() && buyerHistory.isEmpty()) item { Text("Noch kein gespeicherter Verlauf. Neue Prüfungen erscheinen hier.", color = scheme.onSurfaceVariant) }
+                // Equal results in a row are one line; only the latest few unless the whole history is opened.
+                val groups = de.buchradar.app.domain.HistoryGroups.of(
+                    (history + buyerHistory.filter { it.status in setOf("BUYS", "NOT_BUYING", "OFFERS", "NO_OFFERS") })
+                        .filter { it.source !in hiddenSources }
+                        .map { de.buchradar.app.domain.HistoryGroups.Span(it.status, it.priceCents, it.checkedAt, it.seenAt, it.error, it.source) })
+                // Current prices stand at the top; below the chart only the link to the full history.
+                val shown = if (showAllHistory) groups else emptyList()
+                items(shown, key = { "h_${it.source}_${it.lastAt}_${it.status}" }) { group ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(formatDateTime(check.checkedAt), style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
-                            check.error?.let { Text(it, color = scheme.error, style = MaterialTheme.typography.bodyMedium) }
+                            val dayOf = { at: Long -> java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.GERMANY).format(java.util.Date(at)) }
+                            val span = if (group.single || dayOf(group.firstAt) == dayOf(group.lastAt)) formatDateTime(group.lastAt)
+                                else "${java.text.SimpleDateFormat("dd.MM.", java.util.Locale.GERMANY).format(java.util.Date(group.firstAt))}–" +
+                                    java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.GERMANY).format(java.util.Date(group.lastAt))
+                            Text((if (sourceNames.size > 1) (sourceNames[group.source] ?: group.source) + " · " else "") + span,
+                                style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+                            group.error?.let { Text(it, color = scheme.error, style = MaterialTheme.typography.bodyMedium) }
                         }
-                        val (label, color) = when (check.status) {
-                            "AVAILABLE" -> formatEuro((check.priceCents ?: 0).toLong()) to status.success
-                            "NOT_AVAILABLE" -> "Kein Ankauf" to scheme.onSurfaceVariant
+                        val (label, color) = when (group.status) {
+                            "AVAILABLE", "BUYS" -> formatEuro((group.priceCents ?: 0).toLong()) to status.success
+                            "OFFERS" -> "ab " + formatEuro((group.priceCents ?: 0).toLong()) to de.buchradar.app.ui.LocalStatusColors.current.caution
+                            "NOT_AVAILABLE", "NOT_BUYING" -> "Kein Ankauf" to scheme.onSurfaceVariant
+                            "NO_OFFERS" -> "keine Angebote" to scheme.onSurfaceVariant
                             "ERROR" -> "Fehlgeschlagen" to scheme.error
                             else -> "ISBN unbekannt" to scheme.onSurfaceVariant
                         }
                         Text(label, style = MaterialTheme.typography.titleMedium, color = color)
+                    }
+                }
+                if (groups.isNotEmpty()) item {
+                    TextButton(onClick = { showAllHistory = !showAllHistory }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(if (showAllHistory) "Verlauf ausblenden" else "Ganzen Verlauf zeigen (${groups.size} Einträge)")
                     }
                 }
                 book.metadataSource?.let { source -> item {
@@ -156,3 +313,5 @@ fun BookDetailsScreen(
         }
     }
 }
+
+

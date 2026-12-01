@@ -45,9 +45,8 @@ nach Messung an freigegebenen Scanbeispielen als bestätigt.
 3. Feldherkunft dauerhaft am Buch speichern und Budgetverteilung zwischen Quellen
    messen; Gesamtbudget und sichtbare Teilfehler/Konflikte sind ab 0.13 implementiert.
    Weitere Quellen erst nach geprüfter Schnittstelle und nachgewiesenem Nutzen.
-4. Geometrisch ausgerichteter Coververgleich und Kalibrierung der Gewichtung an
-   Referenzbildern. Ähnlichkeit nicht als sichere Identifikationswahrscheinlichkeit
-   darstellen.
+4. Cover-Bestätigung (ORB) mit mehr echten Fotos nachmessen; Schwelle 120 hat nur
+   einen knappen Abstand zur stärksten Fehlbestätigung (110). Details unten.
 5. Hauptansicht weiter in eigenständige Ansichten und Aktionen aufteilen;
    Großschrift, TalkBack, Rotation und Prozesswiederherstellung automatisiert prüfen.
 6. Verkaufsvorbereitung mit Auswahl und teilbarer Liste, optionale Bestandskopien
@@ -180,6 +179,19 @@ nach Messung an freigegebenen Scanbeispielen als bestätigt.
 - Offen: Großschrift/TalkBack-Abnahme, Rückgängig nach Drehen am Gerät,
   weitere Aufteilung von `MainActivity` (Regal- und Trefferansicht).
 
+## Überarbeitung der Listensuche (Arbeitsstand)
+- Bei Texteingabe ersetzt die Trefferzahl den Listenkopf. Eine laufende oder
+  pausierte Momox-Prüfung zeigt dort ihren Fortschritt. Beim Leeren erscheinen
+  Übersicht, Prüfaktionen, Filter und Sortierung wieder.
+- Unter dem Suchfeld stehen die Hauptaktion und die Kamera, bei Buchstaben
+  zusätzlich das Stiftsymbol für die manuelle Erfassung. Die Aktionszeile hat
+  mindestens 48 dp hohe Tippflächen und kann bei großer Schrift umbrechen.
+- Im direkten JVM-Lauf bestanden alle 83 Tests, darunter der Test der Anzeige
+  für null, einen und mehrere Treffer. Alle sechs Gerätetest-Quelldateien ließen
+  sich kompilieren. Der separate Lint-Lauf meldete drei Warnungen und keine Fehler.
+  Die Socket-Sperre der Build-Umgebung blockierte den Gradle-Prüflauf.
+  APK-Bau sowie Großschrift- und TalkBack-Prüfung der Suchzeile am Gerät stehen aus.
+
 ## Erkennung (0.15.0)
 - ISBN aus Text: bis zu zwei Trenner zwischen Ziffern (OCR liest „-“ als „.“) und
   Klarschriftzeile unter dem Barcode mit typischen Fehllesungen; nur 978/979 mit
@@ -220,3 +232,64 @@ nach Messung an freigegebenen Scanbeispielen als bestätigt.
 - Lizenzentscheidung: GPL-3.0-only. Eine dauerhafte Release-Signierungsidentität
   ist vor produktiver Verteilung einzurichten. Vorabversionen sind als
   debug-signierte Test-APKs ohne vorkonfigurierten Momox-Zugang gekennzeichnet.
+
+## Cover-Bestätigung (Branch claude/cover-orb)
+
+- Nur Bestätigung „Cover passt zu deinem Foto“, nie Abwertung oder Ausblenden. Ein bestätigter
+  Kandidat rückt nur vor andere Ausgaben desselben Titels.
+- Nur hinter `coverEvidenceAllowed` (Modus Buch oder Automatik mit stabil erkanntem Einzelbuch),
+  nie Regal oder Regal-Korrektur. Das Kamerabild (max. 1000 px) bleibt im Speicher und wird nach
+  dem Vergleich verworfen.
+- OpenCV ORB (1500 Merkmale, Höhe 600 px, Ratio 0,75) plus RANSAC-Homographie (5 px), Schwelle
+  120 Inlier (bei 100 bestätigte eine andere Ausgabe mit gleicher Illustration einmal mit 110), höchstens 10 Kandidaten, Zeitlimit 8 s, abbrechbar.
+- Messung an lokalen Cover-Fotos (nicht im Repo): offline und auf dem Gerät keine Bestätigung
+  einer falschen Ausgabe oder eines anderen Buchs; Grenzen: Wirkung nur, wenn der Katalog ein Cover
+  derselben Gestaltung liefert. Opt-in-Messung: `CoverBenchmarkTest` mit `-e coverBenchmark true`.
+- Die App enthält nur noch arm64-v8a-Bibliotheken (Zielgerät Pixel 9a); OpenCV kostet etwa 24 MB in der APK.
+
+## Alte Schrift (Branch claude/fraktur)
+
+- Rückfallstufe mit Tesseract (Modelle `deu_latf`, `deu` aus tessdata_best, `deu` fast zum Finden
+  des Titelbereichs) nur beim Einzelbuch mit Kamerabild (gleiches Gate wie die Cover-Bestätigung),
+  nie nach ISBN und nur, wenn kein Kandidat mindestens 60 Textähnlichkeit hat. Zusätzlich Knopf
+  „Alte Schrift lesen“ bei den Treffern. Gelesen wird nur der Titelbereich (größte Zeilen) eines
+  Standbilds; die erste Trefferliste bleibt sichtbar, Abbrechen über das Schließen des Hinweises.
+- Messung am Pixel mit dem echten Code auf 58 künstlichen Covern in 7 Schriftklassen (lokal, nicht
+  im Repo): richtiger Titel 44 → 52 von 58 (Scan) und 37 → 42 von 58 (Handyfoto-Variante);
+  Kontroll-Cover lösen nie aus; Median etwa 0,5 s je Lesung. Effekt- und Kontrastschriften bleiben schwach.
+- Opt-in-Messung: `FrakturBenchmarkTest` mit `-e frakturBenchmark true`. Die App wächst um etwa 26 MB.
+
+## Kamera, Zugänge und weitere Preisquellen (Branch claude/fraktur, Stand 01.12.2026)
+
+- **Kamera:** Live nur ISBN (EAN-13 vor QR, gedruckte ISBN „2 aus 3“), Text/Cover/Regal aus
+  einem eingefrorenen Foto, Auswahl bei mehreren ISBNs, 2×-Zoom, Tap-to-Focus, Rahmen um die
+  erkannte ISBN; Messwerte in [camera-review.md](camera-review.md).
+- **Zugänge:** Momox, Google Books, eBay, booklooker lassen sich unter Einstellungen →
+  Diagnose und Protokoll → Zugänge eintragen (Android Keystore, AES-GCM, von Sicherung und
+  Geräteumzug ausgeschlossen, nie in Export oder Protokoll). Eingetragene Werte haben Vorrang
+  vor Build-Werten; Kurztest je Quelle.
+- **Prüfhistorie:** `check_history` mit Quelle, Ankäufer, Angebotsanzahl, Aggregat und
+  „zuletzt bestätigt“; gespeichert werden nur Änderungen, gekürzt je ISBN und Quelle
+  (200 Änderungen, 3 Jahre). Migrationen 5→9 mit Gerätetests.
+- **Weitere Quellen** (je eigener Schalter, außer booklooker standardmäßig aus; höchstens im
+  eingestellten Prüfabstand, älteste Stände zuerst, je Quelle eigener Limiter):
+  Ankäufer rebuy, Studibuch, Buchlando, Buchmaxe und ein Vergleichsportal mit weiteren
+  Ankäufern; Marktplätze booklooker (offizielle API), Kleinanzeigen, BUONO; Bookbot nur als
+  Schätzung. Inoffizielle Quellen fragen so ab wie ihre öffentliche Seite, ohne Login,
+  Warenkorb oder fremde Schlüssel; Sperren werden nicht umgangen.
+- **Rückzug je Fehlerart:** Rate-Limit Stunden, Netzfehler erst nach drei in Folge,
+  Zugang/Captcha 1 → 3 → 7 → 14 → 30 Tage (±20 %), geändertes Format wöchentlich und nach
+  jedem App-Update. „Jetzt erneut versuchen“ und „Seite im Browser öffnen“ unter Quellen.
+- **Anzeige:** ein Hinweis je Buch („+0,40 € bei X“ bzw. „Ankauf bei X“ grün, Marktplatz
+  bernstein), Bestpreis-Stern nur ohne besseren Ankäufer, Buchdetail mit bestem Angebot,
+  Ankäuferliste in Ampelfarben, Marktplätze, Preisdiagramm mit Chips; Veraltung ab doppeltem
+  Prüfabstand (mindestens drei Tage); Plausibilitätsprüfung und „Für dieses Buch ignorieren“
+  (Tabelle `offer_marks`, im Export).
+- **Verkaufsplan:** Zuordnung Buch → Ankäufer mit höchster Gesamtsumme unter Einhaltung der
+  Mindestwerte (exakt bis 14 Ankäufer); Sortierung „Nach Ankäufer“, Listenhinweis und
+  Buchdetail folgen ihm. Mindestwerte aus Quellen bzw. öffentlichen Angaben.
+- **Links:** Quellenzeilen öffnen nach Rückfrage die öffentliche Seite (ISBN in der Adresse
+  oder in der Zwischenablage); „ISBNs kopieren“ und Mehrfachseiten in „Nach Ankäufer“.
+
+Offen: eBay nach Freischaltung messen; Verkaufsplan mit Versandkosten statt hartem
+Mindestwert; Audit-Abbruch bei 200 % Schrift im Suchteil der Liste.

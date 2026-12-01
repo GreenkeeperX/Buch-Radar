@@ -13,24 +13,34 @@ object BookListQuery {
     const val FILTER_UNAVAILABLE = "unavailable"
     const val FILTER_UNCHECKED = "unchecked"
     const val FILTER_ERROR = "error"
+    const val FILTER_NO_ISBN = "no_isbn"
+
+    /** Shown for books without an ISBN: Momox buys only books with an ISBN or EAN. */
+    const val NO_ISBN_HINT = "Ohne ISBN, kein Momox"
+
+    /** Only books with an ISBN take part in Momox checks, totals, thresholds and notifications. */
+    fun momoxEligible(book: BookEntity): Boolean = book.isbn.isNotBlank()
 
     const val SORT_RECENT = "recent"
     const val SORT_TITLE_UP = "title_up"
     const val SORT_TITLE_DOWN = "title_down"
     const val SORT_PRICE_DOWN = "price_down"
     const val SORT_PRICE_UP = "price_up"
+    /** Groups by the best confirmed buyer per book (first step towards a sales plan). */
+    const val SORT_BUYER = "buyer"
 
     val filters = listOf(
         FILTER_ALL to "Alle", FILTER_AVAILABLE to "Ankauf", FILTER_UNAVAILABLE to "Kein Ankauf",
-        FILTER_UNCHECKED to "Ungeprüft", FILTER_ERROR to "Fehler"
+        FILTER_UNCHECKED to "Ungeprüft", FILTER_ERROR to "Fehler", FILTER_NO_ISBN to "Ohne ISBN"
     )
     val sorts = listOf(
         SORT_RECENT to "Neueste", SORT_TITLE_UP to "Titel A–Z", SORT_TITLE_DOWN to "Titel Z–A",
-        SORT_PRICE_DOWN to "Preis absteigend", SORT_PRICE_UP to "Preis aufsteigend"
+        SORT_PRICE_DOWN to "Preis absteigend", SORT_PRICE_UP to "Preis aufsteigend", SORT_BUYER to "Nach Ankäufer"
     )
 
     fun filterLabel(key: String) = filters.firstOrNull { it.first == key }?.second ?: "Alle"
     fun sortLabel(key: String) = sorts.firstOrNull { it.first == key }?.second ?: "Neueste"
+    fun resultCountLabel(count: Int) = if (count == 0) "Keine Treffer" else "$count Treffer"
 
     /** Case-, accent- and punctuation-insensitive form; "Müller" matches "muller". */
     fun fold(value: String): String = Normalizer.normalize(value.lowercase(Locale.ROOT), Normalizer.Form.NFD)
@@ -40,15 +50,20 @@ object BookListQuery {
         .trim()
 
     fun matchesStatus(book: BookEntity, filter: String): Boolean = when (filter) {
-        FILTER_AVAILABLE -> book.momoxStatus == "AVAILABLE"
-        FILTER_UNAVAILABLE -> book.momoxStatus == "NOT_AVAILABLE"
-        FILTER_UNCHECKED -> book.isbn.isNotBlank() && book.lastCheckedAt == null
-        FILTER_ERROR -> book.lastAttemptStatus == "ERROR" || book.momoxStatus == "ERROR"
+        FILTER_AVAILABLE -> offeredCents(book) != null
+        FILTER_UNAVAILABLE -> momoxEligible(book) && book.momoxStatus == "NOT_AVAILABLE"
+        FILTER_UNCHECKED -> momoxEligible(book) && book.lastCheckedAt == null
+        FILTER_ERROR -> momoxEligible(book) && (book.lastAttemptStatus == "ERROR" || book.momoxStatus == "ERROR")
+        FILTER_NO_ISBN -> !momoxEligible(book)
         else -> true
     }
 
     /** Price that is currently offered; other states never count as a price. */
-    fun offeredCents(book: BookEntity): Int? = book.currentPriceCents?.takeIf { book.momoxStatus == "AVAILABLE" }
+    /** The offer a sale can count on: an available book with a positive price. Overview and sale list share it. */
+    fun offeredCents(book: BookEntity): Int? = book.currentPriceCents?.takeIf { momoxEligible(book) && book.momoxStatus == "AVAILABLE" && it > 0 && book.isbn !in ignoredMomox }
+
+    /** ISBNs whose Momox offer the user ignores ("Für dieses Buch ignorieren"); kept current from offer_marks. */
+    @Volatile var ignoredMomox: Set<String> = emptySet()
 
     fun apply(books: List<BookEntity>, query: String, filter: String, sort: String, soldView: Boolean): List<BookEntity> {
         val terms = fold(query).split(' ').filter(String::isNotBlank)
@@ -78,7 +93,7 @@ object BookListQuery {
         count = books.size,
         availableCount = books.count { offeredCents(it) != null },
         availableValueCents = books.sumOf { (offeredCents(it) ?: 0).toLong() },
-        uncheckedCount = books.count { it.isbn.isNotBlank() && it.lastCheckedAt == null },
+        uncheckedCount = books.count { momoxEligible(it) && it.lastCheckedAt == null },
         errorCount = books.count { matchesStatus(it, FILTER_ERROR) }
     )
 }
@@ -91,6 +106,12 @@ data class BookListTotals(
     val errorCount: Int
 )
 
+sealed interface BookInput {
+    data class AddIsbn(val isbn: String) : BookInput
+    data class SearchTitle(val text: String) : BookInput
+    data object Invalid : BookInput
+}
+
 /** Formatting of typed or scanned ISBN input. */
 object BookInputFormat {
     /** Accepts ISBN-10/13 with or without hyphens and spaces. */
@@ -102,6 +123,15 @@ object BookInputFormat {
         return catchingOperation { ISBN.valueOf(compact) }.getOrNull()
     }
 
+    fun classify(text: String): BookInput {
+        val isbn = parseIsbn(text)?.toCompactString() ?: BookIdentity.unambiguousIsbn(text)
+        return when {
+            isbn != null -> BookInput.AddIsbn(isbn)
+            text.any(Char::isLetter) -> BookInput.SearchTitle(text)
+            else -> BookInput.Invalid
+        }
+    }
+
     /** Hyphenated display form of a complete ISBN; other input is returned unchanged. */
     fun autoFormatIsbn(value: String): String = parseIsbn(value)?.toString() ?: value
 
@@ -110,6 +140,9 @@ object BookInputFormat {
     // the remaining digits. Input is normalised only when it is submitted.
 
     fun displayIsbn(value: String): String = parseIsbn(value)?.toString() ?: value
+
+    /** On screen: "ISBN" plus the number joined by non-breaking hyphens, so large fonts never split the number. */
+    fun screenIsbn(value: String): String = "ISBN\u00A0" + displayIsbn(value).replace('-', '\u2011')
 }
 
 enum class MessageTone { INFO, SUCCESS, ERROR, PROGRESS }
