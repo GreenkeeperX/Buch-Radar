@@ -64,6 +64,12 @@ sind damit ausgeschlossen.
 
 ## Nächste konkrete Arbeit
 
+Stand 01.12.2026: Kamera, Zugänge, weitere Preisquellen, Verkaufsplan und Links sind auf
+`claude/fraktur` (PR-Kette #2 → #4 → #5 → #6) umgesetzt und auf dem Testgerät installiert,
+aber noch nicht in `main`. Details in [implementation-status.md](implementation-status.md).
+Als Nächstes: Kette nach `main` zusammenführen, Audit bei 200 % Schrift reparieren, danach
+Release. PR #3 (Regalerkennung) ist nicht in der Kette enthalten und gesondert zu entscheiden.
+
 1. Die noch offenen Review-Bereiche mit Codebelegen und Abnahmekriterien abgleichen.
 2. Erkennungsqualität messbar machen und räumliche Rücken-/Covererkennung verbessern.
 3. Feldbelege am bestätigten Buch speichern und die Budgetverteilung zwischen Quellen messen.

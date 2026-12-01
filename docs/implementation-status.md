@@ -258,3 +258,38 @@ nach Messung an freigegebenen Scanbeispielen als bestätigt.
   im Repo): richtiger Titel 44 → 52 von 58 (Scan) und 37 → 42 von 58 (Handyfoto-Variante);
   Kontroll-Cover lösen nie aus; Median etwa 0,5 s je Lesung. Effekt- und Kontrastschriften bleiben schwach.
 - Opt-in-Messung: `FrakturBenchmarkTest` mit `-e frakturBenchmark true`. Die App wächst um etwa 26 MB.
+
+## Kamera, Zugänge und weitere Preisquellen (Branch claude/fraktur, Stand 01.12.2026)
+
+- **Kamera:** Live nur ISBN (EAN-13 vor QR, gedruckte ISBN „2 aus 3“), Text/Cover/Regal aus
+  einem eingefrorenen Foto, Auswahl bei mehreren ISBNs, 2×-Zoom, Tap-to-Focus, Rahmen um die
+  erkannte ISBN; Messwerte in [camera-review.md](camera-review.md).
+- **Zugänge:** Momox, Google Books, eBay, booklooker lassen sich unter Einstellungen →
+  Diagnose und Protokoll → Zugänge eintragen (Android Keystore, AES-GCM, von Sicherung und
+  Geräteumzug ausgeschlossen, nie in Export oder Protokoll). Eingetragene Werte haben Vorrang
+  vor Build-Werten; Kurztest je Quelle.
+- **Prüfhistorie:** `check_history` mit Quelle, Ankäufer, Angebotsanzahl, Aggregat und
+  „zuletzt bestätigt“; gespeichert werden nur Änderungen, gekürzt je ISBN und Quelle
+  (200 Änderungen, 3 Jahre). Migrationen 5→9 mit Gerätetests.
+- **Weitere Quellen** (je eigener Schalter, außer booklooker standardmäßig aus; höchstens im
+  eingestellten Prüfabstand, älteste Stände zuerst, je Quelle eigener Limiter):
+  Ankäufer rebuy, Studibuch, Buchlando, Buchmaxe und ein Vergleichsportal mit weiteren
+  Ankäufern; Marktplätze booklooker (offizielle API), Kleinanzeigen, BUONO; Bookbot nur als
+  Schätzung. Inoffizielle Quellen fragen so ab wie ihre öffentliche Seite, ohne Login,
+  Warenkorb oder fremde Schlüssel; Sperren werden nicht umgangen.
+- **Rückzug je Fehlerart:** Rate-Limit Stunden, Netzfehler erst nach drei in Folge,
+  Zugang/Captcha 1 → 3 → 7 → 14 → 30 Tage (±20 %), geändertes Format wöchentlich und nach
+  jedem App-Update. „Jetzt erneut versuchen“ und „Seite im Browser öffnen“ unter Quellen.
+- **Anzeige:** ein Hinweis je Buch („+0,40 € bei X“ bzw. „Ankauf bei X“ grün, Marktplatz
+  bernstein), Bestpreis-Stern nur ohne besseren Ankäufer, Buchdetail mit bestem Angebot,
+  Ankäuferliste in Ampelfarben, Marktplätze, Preisdiagramm mit Chips; Veraltung ab doppeltem
+  Prüfabstand (mindestens drei Tage); Plausibilitätsprüfung und „Für dieses Buch ignorieren“
+  (Tabelle `offer_marks`, im Export).
+- **Verkaufsplan:** Zuordnung Buch → Ankäufer mit höchster Gesamtsumme unter Einhaltung der
+  Mindestwerte (exakt bis 14 Ankäufer); Sortierung „Nach Ankäufer“, Listenhinweis und
+  Buchdetail folgen ihm. Mindestwerte aus Quellen bzw. öffentlichen Angaben.
+- **Links:** Quellenzeilen öffnen nach Rückfrage die öffentliche Seite (ISBN in der Adresse
+  oder in der Zwischenablage); „ISBNs kopieren“ und Mehrfachseiten in „Nach Ankäufer“.
+
+Offen: eBay nach Freischaltung messen; Verkaufsplan mit Versandkosten statt hartem
+Mindestwert; Audit-Abbruch bei 200 % Schrift im Suchteil der Liste.
