@@ -152,7 +152,7 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                         de.buchradar.app.network.Buyers.all.sortedBy { it.label.lowercase() }.forEach { buyer ->
                             item(key = "buyer_${buyer.id}") {
                                 var on by remember { mutableStateOf(prefs.getBoolean(buyer.prefKey, false)) }
-                                SwitchRow(buyer.label, on) { on = it; prefs.edit().putBoolean(buyer.prefKey, it).apply(); if (it) BooklookerRefresh.schedule(context) }
+                                SwitchRow(buyer.label, on) { on = it; prefs.edit().putBoolean(buyer.prefKey, it).apply(); if (it) BooklookerRefresh.schedule(context, now = true) }
                             }
                         }
                     }
