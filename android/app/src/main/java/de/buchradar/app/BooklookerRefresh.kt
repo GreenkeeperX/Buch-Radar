@@ -107,29 +107,32 @@ object BooklookerRefresh {
             .filter { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it) == it }
         if (due.isEmpty()) return false
         val directIds = Buyers.all.filter { it != WerzahltmehrBuyer }.map { it.id }.toSet()
-        val results = try { WerzahltmehrSource.offers(context, due.take(WerzahltmehrBuyer.batch)) }
-            catch (stop: SourceStop) { AppLog.add(context, "${stop.message}; Pause"); return false } ?: return false
-        val at = System.currentTimeMillis()
-        results.forEach { (isbn, offers) ->
-            // Momox is checked by its own queue; every other buyer is kept, direct ones serve as fallback and cross-check.
-            val kept = offers.filter { it.slug != "momox" }
-            kept.filter { it.slug in directIds }.forEach { o ->
-                val directRow = dao.lastHistory(isbn, o.slug)
-                val sameDay = directRow != null && kotlin.math.abs(directRow.seenAt - at) < 86_400_000L
-                if (sameDay && directRow!!.status == "BUYS" && de.buchradar.app.domain.BuyerMerge.disagree(directRow.priceCents ?: 0, o.cents))
-                    AppLog.add(context, "Gegenprobe ${o.name}: direkt ${(directRow.priceCents ?: 0) / 100.0} €, über Werzahltmehr ${o.cents / 100.0} €")
+        var done = 0
+        val results = try {
+            WerzahltmehrSource.offers(context, due.take(WerzahltmehrBuyer.batch)) { isbn, offers ->
+                // Each answer is stored at once, so a run cut short by Android keeps what it got.
+                val at = System.currentTimeMillis()
+                done++
+                // Momox is checked by its own queue; every other buyer is kept, direct ones serve as fallback and cross-check.
+                val kept = offers.filter { it.slug != "momox" }
+                kept.filter { it.slug in directIds }.forEach { o ->
+                    val directRow = dao.lastHistory(isbn, o.slug)
+                    val sameDay = directRow != null && kotlin.math.abs(directRow.seenAt - at) < 86_400_000L
+                    if (sameDay && directRow!!.status == "BUYS" && de.buchradar.app.domain.BuyerMerge.disagree(directRow.priceCents ?: 0, o.cents))
+                        AppLog.add(context, "Gegenprobe ${o.name}: direkt ${(directRow.priceCents ?: 0) / 100.0} €, über Werzahltmehr ${o.cents / 100.0} €")
+                }
+                kept.forEach { o -> dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = at, status = "BUYS", priceCents = o.cents,
+                    source = WerzahltmehrBuyer.sourceOf(o.slug), buyer = o.name)) }
+                val now = kept.map { WerzahltmehrBuyer.sourceOf(it.slug) }.toSet()
+                dao.sourcesLike(isbn, "wzm-%").filter { it !in now }.forEach { gone ->
+                    dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = at, status = "NOT_BUYING", priceCents = null, source = gone,
+                        buyer = dao.lastHistory(isbn, gone)?.buyer))
+                }
+                dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = at, status = "CHECKED", priceCents = null, offers = kept.size, source = WerzahltmehrSource.ID))
             }
-            kept.forEach { o -> dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = at, status = "BUYS", priceCents = o.cents,
-                source = WerzahltmehrBuyer.sourceOf(o.slug), buyer = o.name)) }
-            val now = kept.map { WerzahltmehrBuyer.sourceOf(it.slug) }.toSet()
-            dao.sourcesLike(isbn, "wzm-%").filter { it !in now }.forEach { gone ->
-                dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = at, status = "NOT_BUYING", priceCents = null, source = gone,
-                    buyer = dao.lastHistory(isbn, gone)?.buyer))
-            }
-            dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = at, status = "CHECKED", priceCents = null, offers = kept.size, source = WerzahltmehrSource.ID))
-        }
-        dao.pruneHistory(); AppLog.add(context, "Werzahltmehr: ${results.size} Bücher abgefragt")
-        return due.size > WerzahltmehrBuyer.batch
+        } catch (stop: SourceStop) { AppLog.add(context, "${stop.message}; Pause"); return false } ?: return false
+        dao.pruneHistory(); AppLog.add(context, "Werzahltmehr: $done von ${results.size.coerceAtLeast(done)} Büchern mit Antwort")
+        return due.size > done
     }
 
     private suspend fun runBooklooker(context: Context): Boolean {

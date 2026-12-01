@@ -72,7 +72,7 @@ object WerzahltmehrSource {
     private const val CRAWL = "https://www.werzahltmehr.de/api/pricecrawler-background"
     private const val UA = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
     private val limiter = CallLimiter(maxCalls = 40, windowMillis = 10 * 60_000L, gapMillis = 2_000L)
-    private val client by lazy { OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build() }
+    private val client by lazy { OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build() }
 
     fun pausedUntil(context: Context) = SourceGuard.pausedUntil(context, ID)
 
@@ -97,7 +97,8 @@ object WerzahltmehrSource {
         .post(body.toRequestBody(type.toMediaType())).build()
 
     /** Offers per ISBN for up to [isbns]; null when paused. One session per run, a few seconds between ISBNs. */
-    suspend fun offers(context: Context, isbns: List<String>): Map<String, List<WerzahltmehrParse.Offer>>? {
+    suspend fun offers(context: Context, isbns: List<String>, deadline: Long = System.currentTimeMillis() + 5 * 60_000L,
+                       onResult: suspend (String, List<WerzahltmehrParse.Offer>) -> Unit = { _, _ -> }): Map<String, List<WerzahltmehrParse.Offer>>? {
         if (System.currentTimeMillis() < pausedUntil(context)) return null
         // The socket server keeps sessions sticky through cookies; they live only for this run, like a browser tab.
         val jar = object : okhttp3.CookieJar {
@@ -138,10 +139,11 @@ object WerzahltmehrSource {
             step = "Preisanfrage"
             call(context, post(CRAWL, body, "application/json"))
             step = "Abholen"
-            val deadline = System.currentTimeMillis() + 40_000L
-            while (isbn !in out && System.currentTimeMillis() < deadline) out += drain()
-            if (isbn !in out) out[isbn] = emptyList()
-            delay(3_000)
+            val until = System.currentTimeMillis() + 30_000L
+            while (isbn !in out && System.currentTimeMillis() < until) out += drain()
+            // No answer within 30 s: leave the book for the next run instead of recording "nobody buys".
+            out[isbn]?.let { onResult(isbn, it) }
+            delay(2_000)
         }
         SourceGuard.ok(context, ID)
         return out
