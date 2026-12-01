@@ -50,6 +50,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -400,5 +401,38 @@ internal fun BuyerGroupHeader(label: String, count: Int, sumCents: Int, minCents
         }
         if (open && bulk != null) ExternalLinkDialog(label, bulk, isbns.joinToString("\n")) { open = false }
         HorizontalDivider(Modifier.padding(top = 6.dp))
+    }
+}
+
+/**
+ * How far each source is in the current cycle (books with a result within the check interval), collapsed to one line.
+ * Sources run in parallel, so the overall share is the mean over the switched-on sources.
+ */
+@Composable
+internal fun SourceProgress(total: Int) {
+    if (total == 0) return
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val since = remember { System.currentTimeMillis() - BooklookerRefresh.intervalMillis(context) }
+    val rows by de.buchradar.app.data.BuchRadarDatabase.get(context).bookDao().observeSourceProgress(since)
+        .collectAsState(initial = emptyList<de.buchradar.app.data.SourceCount>())
+    val counts = rows.groupBy { if (it.source.startsWith("wzm-")) "werzahltmehr" else it.source }.mapValues { (_, r) -> minOf(total, r.maxOf { it.books }) }
+    val names = SourceHealth.SOURCES.toMap()
+    val active = SourceHealth.SOURCES.map { it.first }.filter { id -> id == "momox" || id in counts }
+    if (active.isEmpty()) return
+    val share = active.sumOf { (counts[it] ?: 0) * 100 / total } / active.size
+    var open by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = if (open) "Quellenstand schließen" else "Quellenstand öffnen") { open = !open }
+            .semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+            Text("Quellen aktuell: $share %", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Text(if (open) "▴" else "▾", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (open) active.forEach { id ->
+            val n = counts[id] ?: 0
+            Text("${names[id] ?: id}: " + if (n >= total) "fertig" else "$n von $total", style = MaterialTheme.typography.bodyMedium,
+                color = if (n >= total) LocalStatusColors.current.success else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (open && share < 100) Text("Quellen laufen gleichzeitig, jede in ihrem eigenen Tempo; der Rest folgt in den nächsten Läufen.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

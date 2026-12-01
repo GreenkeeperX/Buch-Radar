@@ -12,6 +12,7 @@ object AppLog {
     private const val KEY = "entries"
     private const val TAG = "BuchRadar.App"
 
+    /** Synchronized: sources run in parallel and must not overwrite each other's lines. */
     @Synchronized
     fun add(context: Context, rawMessage: String, error: Throwable? = null) {
         val message = AccessKeys.redact(rawMessage)

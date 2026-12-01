@@ -13,7 +13,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.withStyle
@@ -93,14 +94,13 @@ fun BuyerOfferRow(offer: BuyerOffer, bestCents: Int?, onMark: ((String?) -> Unit
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.weight(1f).heightIn(min = 48.dp)
-            .then(if (onOpen != null) Modifier.clickable(onClickLabel = "Bei ${offer.name} ansehen", onClick = onOpen) else Modifier)
+            .then(if (onOpen != null) Modifier.pressable("Bei ${offer.name} ansehen, öffnet Browser", onOpen) else Modifier)
             .semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             // The rating shows in the amount's colour and word; only the buyer's own colour mark stays here.
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (offer.source.isNotEmpty()) Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(de.buchradar.app.ui.BuyerColors.of(offer.source)))
                     Text(offer.name, style = MaterialTheme.typography.bodyLarge, color = if (ignored) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface)
-                    if (onOpen != null) OpensLink()
                 }
                 offer.at?.let { Text((if (offer.stale) "Stand vom " else "Stand ") + stand(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 offer.minCents?.let { min -> MinimumLine(min, offer.totalCents) }
@@ -174,17 +174,22 @@ fun MarketplaceLine(text: String, name: String? = null, onOpen: (() -> Unit)? = 
         append(text.substring(last))
     }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        .then(if (onOpen != null) Modifier.clickable(onClickLabel = "Bei ${name ?: "der Quelle"} ansehen", onClick = onOpen) else Modifier),
+        .then(if (onOpen != null) Modifier.pressable("Bei ${name ?: "der Quelle"} ansehen, öffnet Browser", onOpen) else Modifier),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         source?.let { Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(de.buchradar.app.ui.BuyerColors.of(it))) }
         Text(styled, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        if (onOpen != null) OpensLink()
     }
 }
 
-/** Small arrow after a name: the row opens the source's page (after a confirmation). Not read aloud; the click label says it. */
+/**
+ * Rows that open a source's page give the same feedback as a book card: they shrink a little while pressed and the
+ * ripple fills a rounded area. No extra symbol, so nothing reads like a price trend.
+ */
 @Composable
-private fun OpensLink() {
-    Text("↗", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.clearAndSetSemantics {})
+private fun Modifier.pressable(label: String, onClick: () -> Unit): Modifier {
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by androidx.compose.animation.core.animateFloatAsState(if (pressed) 0.97f else 1f, label = "press")
+    return this.graphicsLayer { scaleX = scale; scaleY = scale }.clip(RoundedCornerShape(12.dp))
+        .clickable(interactionSource = interaction, indication = androidx.compose.material3.ripple(), onClickLabel = label, onClick = onClick)
 }

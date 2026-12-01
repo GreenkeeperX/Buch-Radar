@@ -217,6 +217,9 @@ interface BookDao {
     fun observeLatest(source: String): Flow<List<CheckHistory>>
     @Query("SELECT * FROM check_history WHERE source = :source AND id IN (SELECT MAX(id) FROM check_history WHERE source = :source GROUP BY isbn)")
     suspend fun latest(source: String): List<CheckHistory>
+    /** Books per source with a result since [since] (progress of the current cycle across all sources). */
+    @Query("SELECT source, COUNT(DISTINCT isbn) AS books FROM check_history WHERE COALESCE(confirmedAt, checkedAt) >= :since AND status != 'ERROR' GROUP BY source")
+    fun observeSourceProgress(since: Long): Flow<List<SourceCount>>
     @Query("SELECT * FROM offer_marks")
     fun observeOfferMarks(): Flow<List<OfferMark>>
     @Query("SELECT * FROM offer_marks")
