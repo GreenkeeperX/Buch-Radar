@@ -52,12 +52,12 @@ data class PriceSeries(val id: String, val label: String, val points: List<Price
 fun priceSeries(momoxRows: List<CheckHistory>, otherRows: List<CheckHistory>): List<PriceSeries> {
     val momox = PriceSeries("momox", "Momox", PriceSteps.momox(momoxRows), dashed = false)
     val others = otherRows.groupBy { it.source }.map { (source, rows) ->
-        val market = source == CheckHistory.SOURCE_BOOKLOOKER || source == CheckHistory.SOURCE_KLEINANZEIGEN
+        val market = source == CheckHistory.SOURCE_BOOKLOOKER || source == CheckHistory.SOURCE_KLEINANZEIGEN || source == "buono"
         val points = rows.filter { it.status != "ERROR" && it.status != "UNKNOWN" && it.status != "INVALID" }.sortedBy { it.checkedAt }.flatMap { row ->
             val cents = if (market) (if ((row.offers ?: 0) > 0) row.priceCents ?: 0 else 0) else if (row.status == "BUYS") row.priceCents ?: 0 else 0
             listOfNotNull(PriceSteps.Point(row.checkedAt, cents), row.confirmedAt?.let { PriceSteps.Point(it, cents) })
         }
-        PriceSeries(source, if (source == CheckHistory.SOURCE_BOOKLOOKER) "booklooker" else if (market) "Kleinanzeigen" else rows.last().buyer ?: de.buchradar.app.network.Buyers.label(source), points, dashed = market)
+        PriceSeries(source, if (source == CheckHistory.SOURCE_BOOKLOOKER) "booklooker" else if (source == "buono") "BUONO" else if (market) "Kleinanzeigen" else rows.last().buyer ?: de.buchradar.app.network.Buyers.label(source), points, dashed = market)
     }.sortedBy { it.label.lowercase() }
     return listOf(momox) + others
 }

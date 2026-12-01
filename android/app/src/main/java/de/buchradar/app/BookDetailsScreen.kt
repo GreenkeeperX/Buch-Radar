@@ -68,6 +68,7 @@ fun BookDetailsScreen(
     val booklookerRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER).collectAsState(initial = emptyList())
     val booklookerRow = booklookerRows.firstOrNull { book.isbn.isNotBlank() && it.isbn == book.isbn && it.status != "INVALID" }
     val similarRow = booklookerRows.firstOrNull { book.isbn.isBlank() && it.isbn == de.buchradar.app.network.Booklooker.bookKey(book.id) }
+    val buonoRows by dao.observeLatest("buono").collectAsState(initial = emptyList())
     val kleinanzeigenRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_KLEINANZEIGEN).collectAsState(initial = emptyList())
     val offerMarks by dao.observeOfferMarks().collectAsState(initial = emptyList())
     val buyerHistory by dao.observeOtherHistory(book.isbn).collectAsState(initial = emptyList())
@@ -179,7 +180,8 @@ fun BookDetailsScreen(
                     de.buchradar.app.network.Kleinanzeigen.Summary.decode(row.detail)?.let(de.buchradar.app.network.Kleinanzeigen::detail)
                         ?: "Bei Kleinanzeigen derzeit keine passenden Anzeigen."
                 }
-                val marketLines = listOfNotNull(booklookerLine, kleinanzeigenLine, ebayHint)
+                val buonoLine = buonoRows.firstOrNull { it.isbn == book.isbn && book.isbn.isNotBlank() }?.let { de.buchradar.app.network.Buono.detail(it.detail) }
+                val marketLines = listOfNotNull(booklookerLine, kleinanzeigenLine, buonoLine, ebayHint)
                 if (book.soldAt == null && marketLines.isNotEmpty()) {
                     item { SectionTitle(if (book.isbn.isBlank()) "Marktplätze (ähnliche Angebote)" else "Marktplätze (Angebotspreise)") }
                     items(marketLines) { MarketplaceLine(it) }

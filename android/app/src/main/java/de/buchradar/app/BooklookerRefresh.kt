@@ -18,6 +18,7 @@ import de.buchradar.app.network.BuyerSource
 import de.buchradar.app.network.Buyers
 import de.buchradar.app.network.WerzahltmehrBuyer
 import de.buchradar.app.network.KleinanzeigenSource
+import de.buchradar.app.network.BuonoSource
 import de.buchradar.app.network.WerzahltmehrSource
 import de.buchradar.app.network.SourceStop
 import de.buchradar.app.network.SourceGuard
@@ -76,8 +77,9 @@ object BooklookerRefresh {
             diagnostics.edit().putBoolean("studibuch_sign_fix", true).apply()
         }
         var left = false
-        for (buyer in Buyers.all) if (enabled(context, buyer) && buyer != WerzahltmehrBuyer && buyer != KleinanzeigenSource) left = runBuyer(context, buyer) || left
+        for (buyer in Buyers.all) if (enabled(context, buyer) && buyer != WerzahltmehrBuyer && buyer != KleinanzeigenSource && buyer != BuonoSource) left = runBuyer(context, buyer) || left
         if (enabled(context, KleinanzeigenSource)) left = runKleinanzeigen(context) || left
+        if (enabled(context, BuonoSource)) left = runBuono(context) || left
         if (enabled(context, WerzahltmehrBuyer)) left = runWerzahltmehr(context) || left
         return runBooklooker(context) || left
     }
@@ -170,6 +172,25 @@ object BooklookerRefresh {
             done++
         }
         if (done > 0) AppLog.add(context, "Kleinanzeigen: $done Bücher gesucht")
+        return due.size > done
+    }
+
+    /** BUONO: shop and Vinted asking prices per ISBN, stored like booklooker (count and cheapest used offer). */
+    private suspend fun runBuono(context: Context): Boolean {
+        if (System.currentTimeMillis() < BuonoSource.pausedUntil(context)) return false
+        val dao = BuchRadarDatabase.get(context).bookDao()
+        val latest = dao.latest(BuonoSource.id).associate { it.isbn to it.seenAt }
+        val due = Booklooker.due(dao.getAll().map { it.isbn to it.soldAt }, latest, System.currentTimeMillis(), intervalMillis(context))
+            .filter { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it) == it }
+        var done = 0
+        for (isbn in due.take(BuonoSource.batch)) {
+            val offers = try { BuonoSource.lookup(context, isbn) } catch (stop: SourceStop) { AppLog.add(context, "${stop.message}; Pause"); return false } ?: return true
+            val used = offers.filter { it.used }
+            dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = System.currentTimeMillis(), status = if (used.isEmpty()) "NO_OFFERS" else "OFFERS",
+                priceCents = used.minOfOrNull { it.cents }, offers = used.size, source = BuonoSource.id, detail = de.buchradar.app.network.Buono.encode(offers)))
+            done++
+        }
+        if (done > 0) AppLog.add(context, "BUONO: $done Bücher abgefragt")
         return due.size > done
     }
 
