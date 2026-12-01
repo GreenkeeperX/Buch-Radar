@@ -42,4 +42,18 @@ class KleinanzeigenTest {
         assertFalse(Staleness.stale(10 * day, 12 * day, day))
         assertTrue(Staleness.stale(10 * day, 14 * day, day))
     }
+
+    @Test fun followsAdsAcrossRuns() {
+        val day = 86_400_000L
+        val a = Kleinanzeigen.Ad("a", "x", 500, false, null); val b = Kleinanzeigen.Ad("b", "x", 900, true, null)
+        val (first, gone0) = Kleinanzeigen.track(emptyMap(), listOf(a, b), 10 * day)
+        assertEquals(0, gone0.size)
+        val (second, gone1) = Kleinanzeigen.track(first, listOf(b), 11 * day)
+        assertEquals(listOf(500), gone1.map { it.cents })
+        assertEquals(10 * day, second.getValue("b").first)
+        assertEquals(first, Kleinanzeigen.decodeSeen(Kleinanzeigen.encodeSeen(first)))
+        val summary = Kleinanzeigen.summarize(listOf(b), 80 * day, mapOf("b" to 10 * day), gone1)!!
+        assertEquals(1, summary.oldCount); assertEquals(1, summary.goneCount); assertEquals(500, summary.goneCents)
+        assertTrue(Kleinanzeigen.detail(summary).contains("vermutlich verkauft um 5,00"))
+    }
 }

@@ -85,6 +85,8 @@ fun BookDetailsScreen(
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(false) }
     var showAllHistory by remember(book.id) { mutableStateOf(false) }
+    // Shown sources of chart and history; only a view, the best offer above never depends on it.
+    var hiddenSources by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(setOf<String>()) }
     var message by remember { mutableStateOf<String?>(null) }
     val scheme = MaterialTheme.colorScheme
     val status = LocalStatusColors.current
@@ -224,29 +226,37 @@ fun BookDetailsScreen(
                     }
                 }
                 message?.let { item { InfoBanner(it, onDismiss = { message = null }) } }
-                item { HorizontalDivider(); SectionTitle("Momox-Prüfverlauf") }
+                item { HorizontalDivider(); SectionTitle("Preisverlauf") }
                 // Best offer so far and when it was last reached, from the stored checks.
                 de.buchradar.app.domain.BestPrice.of(history, de.buchradar.app.domain.BookListQuery.offeredCents(book))?.let { best ->
                     item { BestPriceMark(best, long = true) }
                 }
-                if (history.isNotEmpty()) item { PriceChart(priceSeries(history, buyerHistory)) }
+                val series = priceSeries(history, buyerHistory)
+                if (history.isNotEmpty() || buyerHistory.isNotEmpty()) item { PriceChart(series, hiddenSources) { hiddenSources = it } }
+                val sourceNames = series.associate { it.id to it.label }
                 if (history.isEmpty()) item { Text("Noch kein gespeicherter Verlauf. Neue Prüfungen erscheinen hier.", color = scheme.onSurfaceVariant) }
                 // Equal results in a row are one line; only the latest few unless the whole history is opened.
-                val groups = de.buchradar.app.domain.HistoryGroups.of(history.map { de.buchradar.app.domain.HistoryGroups.Span(it.status, it.priceCents, it.checkedAt, it.seenAt, it.error) })
+                val groups = de.buchradar.app.domain.HistoryGroups.of(
+                    (history + buyerHistory.filter { it.status in setOf("BUYS", "NOT_BUYING", "OFFERS", "NO_OFFERS") })
+                        .filter { it.source !in hiddenSources }
+                        .map { de.buchradar.app.domain.HistoryGroups.Span(it.status, it.priceCents, it.checkedAt, it.seenAt, it.error, it.source) })
                 val shown = if (showAllHistory) groups else groups.take(HISTORY_PREVIEW)
-                items(shown, key = { "h_${it.lastAt}_${it.status}" }) { group ->
+                items(shown, key = { "h_${it.source}_${it.lastAt}_${it.status}" }) { group ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             val dayOf = { at: Long -> java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.GERMANY).format(java.util.Date(at)) }
                             val span = if (group.single || dayOf(group.firstAt) == dayOf(group.lastAt)) formatDateTime(group.lastAt)
                                 else "${java.text.SimpleDateFormat("dd.MM.", java.util.Locale.GERMANY).format(java.util.Date(group.firstAt))}–" +
                                     java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.GERMANY).format(java.util.Date(group.lastAt))
-                            Text(span, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+                            Text((if (sourceNames.size > 1) (sourceNames[group.source] ?: group.source) + " · " else "") + span,
+                                style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
                             group.error?.let { Text(it, color = scheme.error, style = MaterialTheme.typography.bodyMedium) }
                         }
                         val (label, color) = when (group.status) {
-                            "AVAILABLE" -> formatEuro((group.priceCents ?: 0).toLong()) to status.success
-                            "NOT_AVAILABLE" -> "Kein Ankauf" to scheme.onSurfaceVariant
+                            "AVAILABLE", "BUYS" -> formatEuro((group.priceCents ?: 0).toLong()) to status.success
+                            "OFFERS" -> "ab " + formatEuro((group.priceCents ?: 0).toLong()) to de.buchradar.app.ui.LocalStatusColors.current.caution
+                            "NOT_AVAILABLE", "NOT_BUYING" -> "Kein Ankauf" to scheme.onSurfaceVariant
+                            "NO_OFFERS" -> "keine Angebote" to scheme.onSurfaceVariant
                             "ERROR" -> "Fehlgeschlagen" to scheme.error
                             else -> "ISBN unbekannt" to scheme.onSurfaceVariant
                         }

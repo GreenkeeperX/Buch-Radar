@@ -52,12 +52,12 @@ data class PriceSeries(val id: String, val label: String, val points: List<Price
 fun priceSeries(momoxRows: List<CheckHistory>, otherRows: List<CheckHistory>): List<PriceSeries> {
     val momox = PriceSeries("momox", "Momox", PriceSteps.momox(momoxRows), dashed = false)
     val others = otherRows.groupBy { it.source }.map { (source, rows) ->
-        val market = source == CheckHistory.SOURCE_BOOKLOOKER
+        val market = source == CheckHistory.SOURCE_BOOKLOOKER || source == CheckHistory.SOURCE_KLEINANZEIGEN
         val points = rows.filter { it.status != "ERROR" && it.status != "UNKNOWN" && it.status != "INVALID" }.sortedBy { it.checkedAt }.flatMap { row ->
             val cents = if (market) (if ((row.offers ?: 0) > 0) row.priceCents ?: 0 else 0) else if (row.status == "BUYS") row.priceCents ?: 0 else 0
             listOfNotNull(PriceSteps.Point(row.checkedAt, cents), row.confirmedAt?.let { PriceSteps.Point(it, cents) })
         }
-        PriceSeries(source, if (market) "booklooker" else rows.last().buyer ?: de.buchradar.app.network.Buyers.label(source), points, dashed = market)
+        PriceSeries(source, if (source == CheckHistory.SOURCE_BOOKLOOKER) "booklooker" else if (market) "Kleinanzeigen" else rows.last().buyer ?: de.buchradar.app.network.Buyers.label(source), points, dashed = market)
     }.sortedBy { it.label.lowercase() }
     return listOf(momox) + others
 }
@@ -67,10 +67,9 @@ fun priceSeries(momoxRows: List<CheckHistory>, otherRows: List<CheckHistory>): L
  * Chips below switch lines on and off; that is only a view, the best price elsewhere does not depend on it.
  */
 @Composable
-fun PriceChart(series: List<PriceSeries>) {
+fun PriceChart(series: List<PriceSeries>, hidden: Set<String>, onHidden: (Set<String>) -> Unit) {
     val withData = series.filter { it.points.isNotEmpty() }
     if (withData.flatMap { it.points }.map { it.at }.distinct().size < 2) return
-    var hidden by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(setOf<String>()) }
     val palette = listOf(MaterialTheme.colorScheme.primary, LocalStatusColors.current.success, Color(0xFF7E57C2), Color(0xFFD84315),
         Color(0xFF0288D1), Color(0xFF6D4C41), LocalStatusColors.current.caution)
     val colors = withData.mapIndexed { i, s -> s.id to palette[i % palette.size] }.toMap()
@@ -112,7 +111,7 @@ fun PriceChart(series: List<PriceSeries>) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             withData.forEach { s ->
                 val on = s.id !in hidden
-                androidx.compose.material3.FilterChip(selected = on, onClick = { hidden = if (on) hidden + s.id else hidden - s.id },
+                androidx.compose.material3.FilterChip(selected = on, onClick = { onHidden(if (on) hidden + s.id else hidden - s.id) },
                     label = { Text(if (s.dashed) "${s.label} (Angebote)" else s.label) }, modifier = Modifier.heightIn(min = 40.dp),
                     leadingIcon = { Box(Modifier.size(12.dp).clip(androidx.compose.foundation.shape.CircleShape).background(colors.getValue(s.id))) })
             }

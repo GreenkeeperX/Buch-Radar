@@ -53,22 +53,23 @@ object OfferRating {
 /** Consecutive checks with the same result, shown as one line with the period it held ("12.11.–14.11.2026"). */
 object HistoryGroups {
     /** One stored row: result first seen at [from], last confirmed at [to]. */
-    data class Span(val status: String, val priceCents: Int?, val from: Long, val to: Long, val error: String? = null)
-    data class Group(val status: String, val priceCents: Int?, val firstAt: Long, val lastAt: Long, val error: String?) {
+    data class Span(val status: String, val priceCents: Int?, val from: Long, val to: Long, val error: String? = null, val source: String = "momox")
+    data class Group(val status: String, val priceCents: Int?, val firstAt: Long, val lastAt: Long, val error: String?, val source: String = "momox") {
         val single get() = firstAt == lastAt
     }
 
     /** [newestFirst] rows → groups, newest first; equal neighbours (also from older builds) merge. */
-    fun of(newestFirst: List<Span>): List<Group> {
-        val out = mutableListOf<Group>()
-        newestFirst.forEach { span ->
-            val last = out.lastOrNull()
-            if (last != null && last.status == span.status && last.priceCents == span.priceCents && last.error == span.error) {
-                out[out.lastIndex] = last.copy(firstAt = minOf(last.firstAt, span.from))
-            } else out += Group(span.status, span.priceCents, span.from, span.to, span.error)
-        }
-        return out
-    }
+    fun of(newestFirst: List<Span>): List<Group> =
+        newestFirst.groupBy { it.source }.values.flatMap { spans ->
+            val out = mutableListOf<Group>()
+            spans.sortedByDescending { it.to }.forEach { span ->
+                val last = out.lastOrNull()
+                if (last != null && last.status == span.status && last.priceCents == span.priceCents && last.error == span.error) {
+                    out[out.lastIndex] = last.copy(firstAt = minOf(last.firstAt, span.from))
+                } else out += Group(span.status, span.priceCents, span.from, span.to, span.error, span.source)
+            }
+            out
+        }.sortedByDescending { it.lastAt }
 }
 
 /**

@@ -163,10 +163,10 @@ object BooklookerRefresh {
             .sortedBy { (_, key) -> latest[key] ?: Long.MIN_VALUE }
         var done = 0
         for ((book, key) in due.take(KleinanzeigenSource.batch)) {
-            val summary = try { KleinanzeigenSource.search(context, book.isbn.takeIf(String::isNotBlank), book.title, book.author) }
+            val summary = try { KleinanzeigenSource.search(context, key, book.isbn.takeIf(String::isNotBlank), book.title, book.author) }
                 catch (stop: SourceStop) { AppLog.add(context, "${stop.message}; Pause"); return false }
-            dao.insertHistory(CheckHistory(isbn = key, checkedAt = System.currentTimeMillis(), status = if (summary == null) "NO_OFFERS" else "OFFERS",
-                priceCents = summary?.minCents, offers = summary?.count ?: 0, source = CheckHistory.SOURCE_KLEINANZEIGEN, detail = summary?.encode()))
+            dao.insertHistory(CheckHistory(isbn = key, checkedAt = System.currentTimeMillis(), status = if (summary == null || summary.count == 0) "NO_OFFERS" else "OFFERS",
+                priceCents = summary?.minCents?.takeIf { summary.count > 0 }, offers = summary?.count ?: 0, source = CheckHistory.SOURCE_KLEINANZEIGEN, detail = summary?.encode()))
             done++
         }
         if (done > 0) AppLog.add(context, "Kleinanzeigen: $done Bücher gesucht")
