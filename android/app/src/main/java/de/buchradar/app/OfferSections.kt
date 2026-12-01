@@ -31,7 +31,7 @@ private fun levelColor(level: OfferRating.Level?): Color {
     return when (level) {
         OfferRating.Level.GOOD -> status.success
         OfferRating.Level.OKAY -> status.caution
-        OfferRating.Level.NONE -> MaterialTheme.colorScheme.error
+        OfferRating.Level.LOW, OfferRating.Level.NONE -> MaterialTheme.colorScheme.error
         null -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 }
@@ -68,7 +68,7 @@ fun BuyerOfferRow(offer: BuyerOffer, bestCents: Int?) {
         offer.cents == null || offer.cents <= 0 -> "nimmt nicht"
         else -> euro(offer.cents)
     }
-    val ratingWord = when (level) { OfferRating.Level.GOOD -> "gut"; OfferRating.Level.OKAY -> "geringer"; OfferRating.Level.NONE -> "kein Ankauf"; null -> "" }
+    val ratingWord = when (level) { OfferRating.Level.GOOD -> "gut"; OfferRating.Level.OKAY -> "mittel"; OfferRating.Level.LOW -> "niedrig"; OfferRating.Level.NONE -> "kein Ankauf"; null -> "" }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(Modifier.size(12.dp).clip(CircleShape).background(color))

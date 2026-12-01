@@ -205,7 +205,8 @@ fun BookDetailsScreen(
                 items(shown, key = { "h_${it.lastAt}_${it.status}" }) { group ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            val span = if (group.single) formatDateTime(group.lastAt)
+                            val dayOf = { at: Long -> java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.GERMANY).format(java.util.Date(at)) }
+                            val span = if (group.single || dayOf(group.firstAt) == dayOf(group.lastAt)) formatDateTime(group.lastAt)
                                 else "${java.text.SimpleDateFormat("dd.MM.", java.util.Locale.GERMANY).format(java.util.Date(group.firstAt))}–" +
                                     java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.GERMANY).format(java.util.Date(group.lastAt))
                             Text(span, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)

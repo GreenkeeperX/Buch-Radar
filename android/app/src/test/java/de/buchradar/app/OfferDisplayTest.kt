@@ -11,24 +11,25 @@ class OfferDisplayTest {
     @Test fun trafficLight() {
         assertEquals(OfferRating.Level.GOOD, OfferRating.rate(281, 281))
         assertEquals(OfferRating.Level.GOOD, OfferRating.rate(255, 281))
-        assertEquals(OfferRating.Level.OKAY, OfferRating.rate(100, 281))
+        assertEquals(OfferRating.Level.OKAY, OfferRating.rate(150, 281))
+        assertEquals(OfferRating.Level.LOW, OfferRating.rate(100, 281))
         assertEquals(OfferRating.Level.NONE, OfferRating.rate(null, 281))
         assertEquals(OfferRating.Level.NONE, OfferRating.rate(0, 281))
         assertEquals(OfferRating.Level.GOOD, OfferRating.rate(50, null))
     }
 
     @Test fun equalResultsInARowBecomeOneLine() {
-        val checks = listOf(Triple("AVAILABLE", 120, 50L), Triple("AVAILABLE", 120, 40L), Triple("AVAILABLE", 120, 30L),
-            Triple("NOT_AVAILABLE", null, 20L), Triple("AVAILABLE", 120, 10L))
-        val groups = HistoryGroups.of(checks)
-        assertEquals(listOf(3, 1, 1), groups.map { it.count })
+        val rows = listOf(HistoryGroups.Span("AVAILABLE", 120, 40, 50), HistoryGroups.Span("AVAILABLE", 120, 30, 30),
+            HistoryGroups.Span("NOT_AVAILABLE", null, 20, 20), HistoryGroups.Span("AVAILABLE", 120, 10, 10))
+        val groups = HistoryGroups.of(rows)
+        assertEquals(3, groups.size)
         assertEquals(30L to 50L, groups[0].firstAt to groups[0].lastAt)
+        assertTrue(groups[2].single)
     }
 
     @Test fun errorsWithDifferentTextsStayApart() {
-        val checks = listOf(Triple("ERROR", null, 2L), Triple("ERROR", null, 1L))
-        assertEquals(2, HistoryGroups.of(checks, listOf("Timeout", "HTTP 503")).size)
-        assertEquals(1, HistoryGroups.of(checks, listOf("Timeout", "Timeout")).size)
+        assertEquals(2, HistoryGroups.of(listOf(HistoryGroups.Span("ERROR", null, 2, 2, "Timeout"), HistoryGroups.Span("ERROR", null, 1, 1, "HTTP 503"))).size)
+        assertEquals(1, HistoryGroups.of(listOf(HistoryGroups.Span("ERROR", null, 2, 2, "Timeout"), HistoryGroups.Span("ERROR", null, 1, 1, "Timeout"))).size)
     }
 
     @Test fun problemLines() {

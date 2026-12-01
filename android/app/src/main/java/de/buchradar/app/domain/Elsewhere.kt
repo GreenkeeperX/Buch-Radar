@@ -33,16 +33,18 @@ object Elsewhere {
 
 /**
  * Traffic-light rating of buy-back offers within one book: green = best or at least 90 % of the best,
- * amber = buys but clearly less, red = does not buy.
+ * amber = at least half of the best, red = less than half or does not buy.
  */
 object OfferRating {
-    enum class Level { GOOD, OKAY, NONE }
+    enum class Level { GOOD, OKAY, LOW, NONE }
     const val GOOD_SHARE = 0.9
+    const val OKAY_SHARE = 0.5
 
     fun rate(cents: Int?, bestCents: Int?): Level = when {
         cents == null || cents <= 0 -> Level.NONE
         bestCents == null || cents >= bestCents * GOOD_SHARE -> Level.GOOD
-        else -> Level.OKAY
+        cents >= bestCents * OKAY_SHARE -> Level.OKAY
+        else -> Level.LOW
     }
 }
 
