@@ -81,7 +81,7 @@ class DatabaseRegressionTest {
             db.execSQL("INSERT INTO books VALUES ('9780804429573','Test','Autor',2000,NULL,'AVAILABLE',563,100,10,200)")
             db.version = 4
         }
-        val db = Room.databaseBuilder(context, BuchRadarDatabase::class.java, name).addMigrations(BuchRadarDatabase.MIGRATION_4_5, BuchRadarDatabase.MIGRATION_5_6).build()
+        val db = Room.databaseBuilder(context, BuchRadarDatabase::class.java, name).addMigrations(BuchRadarDatabase.MIGRATION_4_5, BuchRadarDatabase.MIGRATION_5_6, BuchRadarDatabase.MIGRATION_6_7).build()
         try {
             val stored = db.bookDao().getIncludingSold().single()
             assertEquals("Test", stored.title); assertEquals(200L, stored.soldAt)
@@ -102,15 +102,22 @@ class DatabaseRegressionTest {
             db.execSQL("CREATE TABLE IF NOT EXISTS `check_run` (`id` INTEGER NOT NULL, `total` INTEGER NOT NULL, `completed` INTEGER NOT NULL, `available` INTEGER NOT NULL, `unavailable` INTEGER NOT NULL, `failed` INTEGER NOT NULL, `valueCents` INTEGER NOT NULL, `pausedReason` TEXT, `startedAt` INTEGER NOT NULL, `finishedAt` INTEGER, `notify` INTEGER NOT NULL, PRIMARY KEY(`id`))")
             db.execSQL("INSERT INTO books VALUES ('9780804429573','Test','Autor',2000,NULL,'AVAILABLE',563,100,10,NULL,100,'AVAILABLE',NULL,NULL,'b1')")
             db.execSQL("INSERT INTO check_history (isbn, checkedAt, status, priceCents) VALUES ('9780804429573', 100, 'AVAILABLE', 563)")
+            db.execSQL("INSERT INTO check_history (isbn, checkedAt, status, priceCents) VALUES ('9780804429573', 150, 'AVAILABLE', 563)")
             db.version = 5
         }
-        val db = Room.databaseBuilder(context, BuchRadarDatabase::class.java, name).addMigrations(BuchRadarDatabase.MIGRATION_5_6).build()
+        val db = Room.databaseBuilder(context, BuchRadarDatabase::class.java, name).addMigrations(BuchRadarDatabase.MIGRATION_5_6, BuchRadarDatabase.MIGRATION_6_7).build()
         try {
+            // Two equal checks collapse into one row confirmed at the later time.
             val history = db.bookDao().observeOffers().first().single()
+            assertEquals(150L, history.confirmedAt)
             assertEquals("momox", history.source); assertNull(history.buyer); assertNull(history.offers); assertEquals(563, history.priceCents)
             db.bookDao().insertHistory(CheckHistory(isbn = "9780804429573", checkedAt = 200, status = "AVAILABLE", priceCents = 900, source = "rebuy"))
-            assertEquals(listOf(563), db.bookDao().observeOffers().first().map { it.priceCents })
-            assertEquals(1, db.bookDao().observeHistory("9780804429573").first().size)
+            // An equal result only moves the confirmation; a changed one adds a row.
+            db.bookDao().insertHistory(CheckHistory(isbn = "9780804429573", checkedAt = 300, status = "AVAILABLE", priceCents = 563))
+            assertEquals(300L, db.bookDao().observeHistory("9780804429573").first().single().confirmedAt)
+            db.bookDao().insertHistory(CheckHistory(isbn = "9780804429573", checkedAt = 400, status = "AVAILABLE", priceCents = 600))
+            assertEquals(2, db.bookDao().observeHistory("9780804429573").first().size)
+            assertEquals(listOf(563, 600), db.bookDao().observeOffers().first().mapNotNull { it.priceCents }.sorted())
             assertEquals("Test", db.bookDao().getIncludingSold().single().title)
         } finally { db.close(); context.deleteDatabase(name) }
     }

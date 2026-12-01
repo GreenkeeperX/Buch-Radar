@@ -61,7 +61,7 @@ object BooklookerRefresh {
     private suspend fun runBuyer(context: Context, buyer: BuyerSource): Boolean {
         if (System.currentTimeMillis() < buyer.pausedUntil(context)) return false
         val dao = BuchRadarDatabase.get(context).bookDao()
-        val latest = dao.latest(buyer.id).associate { it.isbn to it.checkedAt }
+        val latest = dao.latest(buyer.id).associate { it.isbn to it.seenAt }
         val due = Booklooker.due(dao.getAll().map { it.isbn to it.soldAt }, latest, System.currentTimeMillis())
             .filter { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it) == it }
         if (due.isEmpty()) return false
@@ -90,7 +90,7 @@ object BooklookerRefresh {
     private suspend fun runBooklooker(context: Context): Boolean {
         if (!BooklookerSource.enabled() || System.currentTimeMillis() < BooklookerSource.pausedUntil(context)) return false
         val dao = BuchRadarDatabase.get(context).bookDao()
-        val latest = dao.latest(CheckHistory.SOURCE_BOOKLOOKER).associate { it.isbn to it.checkedAt }
+        val latest = dao.latest(CheckHistory.SOURCE_BOOKLOOKER).associate { it.isbn to it.seenAt }
         val due = Booklooker.due(dao.getAll().map { it.isbn to it.soldAt }, latest, System.currentTimeMillis())
         val deadline = System.currentTimeMillis() + 8 * 60_000L
         for ((index, isbn) in due.withIndex()) {

@@ -12,9 +12,10 @@ object BestPrice {
     /** Null with fewer than two successful offers: a single price is trivially its own best. */
     fun of(history: List<CheckHistory>, currentOfferCents: Int?): Status? {
         val offers = history.filter { it.status == "AVAILABLE" && (it.priceCents ?: 0) > 0 }
-        if (offers.size < 2) return null
+        // A row confirmed later stands for at least two equal checks.
+        if (offers.sumOf { row -> if (row.seenAt > row.checkedAt) 2L else 1L } < 2L) return null
         val best = offers.maxOf { it.priceCents!! }
-        val bestAt = offers.filter { it.priceCents!! >= best * 0.98 }.maxOf { it.checkedAt }
+        val bestAt = offers.filter { it.priceCents!! >= best * 0.98 }.maxOf { it.seenAt }
         val current = currentOfferCents ?: 0
         val atBest = current > 0 && current >= best * 0.98
         return Status(best, bestAt, atBest, if (atBest) 0 else best - current)

@@ -25,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
@@ -129,7 +130,8 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                         item { Text("Die Sicherung enthält deine Bücher und den Verkaufsstatus. Angebote werden nach dem Import neu geprüft.") }
                         item { OutlinedButton(onClick = { export.launch("buecher-radar.json") }, modifier = Modifier.fillMaxWidth().heightIn(min = ActionButtonHeight)) { Text("Bücherliste sichern") } }
                         item { OutlinedButton(onClick = { import.launch(arrayOf("application/json", "text/plain")) }, modifier = Modifier.fillMaxWidth().heightIn(min = ActionButtonHeight)) { Text("Sicherung importieren") } }
-                        item { HorizontalDivider(); NavRow("Diagnose und Protokoll") { log = AppLog.read(context); page = "log" } }
+                        item { HorizontalDivider(); SourcesSummary(context) }
+                        item { NavRow("Diagnose und Protokoll") { log = AppLog.read(context); page = "log" } }
                         item { NavRow("Datenschutz und Datenquellen") { page = "privacy" } }
                         item { Text("Bücher-Radar ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", Modifier.padding(top = 8.dp, bottom = 24.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
@@ -232,6 +234,27 @@ private fun NavRow(label: String, detail: String? = null, onClick: () -> Unit) {
             detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+    }
+}
+
+/** "Quellen: in Ordnung" / "Quellen: 1 Problem" with a dot; opens to one row per source in use. */
+@Composable
+private fun SourcesSummary(context: Context) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val states = SourceHealth.SOURCES.map { (id, name) -> name to SourceHealth.read(context, id) }
+    val used = states.filter { it.second.attemptAt != null }
+    val problems = used.count { it.second.failure != null }
+    val status = de.buchradar.app.ui.LocalStatusColors.current
+    val color = when { used.isEmpty() -> MaterialTheme.colorScheme.outline; problems > 0 -> MaterialTheme.colorScheme.error; else -> status.success }
+    val text = when { used.isEmpty() -> "Quellen: noch keine Abfrage"; problems == 0 -> "Quellen: in Ordnung"; problems == 1 -> "Quellen: 1 Problem"; else -> "Quellen: $problems Probleme" }
+    Column {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClickLabel = if (open) "Zuklappen" else "Aufklappen") { open = !open },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(14.dp).clip(androidx.compose.foundation.shape.CircleShape).background(color))
+            Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Icon(androidx.compose.material.icons.Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.graphicsLayer { rotationZ = if (open) 180f else 0f })
+        }
+        if (open) used.forEach { (name, state) -> SourceRow(name, state) }
     }
 }
 

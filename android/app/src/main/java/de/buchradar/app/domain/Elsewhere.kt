@@ -46,18 +46,22 @@ object OfferRating {
     }
 }
 
-/** Consecutive checks with the same result, shown as one line ("3× 1,20 €, 12.–14.11."). */
+/** Consecutive checks with the same result, shown as one line with the period it held ("12.11.–14.11.2026"). */
 object HistoryGroups {
-    data class Group(val status: String, val priceCents: Int?, val count: Int, val firstAt: Long, val lastAt: Long, val error: String?)
+    /** One stored row: result first seen at [from], last confirmed at [to]. */
+    data class Span(val status: String, val priceCents: Int?, val from: Long, val to: Long, val error: String? = null)
+    data class Group(val status: String, val priceCents: Int?, val firstAt: Long, val lastAt: Long, val error: String?) {
+        val single get() = firstAt == lastAt
+    }
 
-    /** [newestFirst] checks → groups, newest first. Errors are never merged with each other's texts. */
-    fun of(newestFirst: List<Triple<String, Int?, Long>>, errors: List<String?> = List(newestFirst.size) { null }): List<Group> {
+    /** [newestFirst] rows → groups, newest first; equal neighbours (also from older builds) merge. */
+    fun of(newestFirst: List<Span>): List<Group> {
         val out = mutableListOf<Group>()
-        newestFirst.forEachIndexed { i, (status, price, at) ->
+        newestFirst.forEach { span ->
             val last = out.lastOrNull()
-            if (last != null && last.status == status && last.priceCents == price && last.error == errors[i]) {
-                out[out.lastIndex] = last.copy(count = last.count + 1, firstAt = at)
-            } else out += Group(status, price, 1, at, at, errors[i])
+            if (last != null && last.status == span.status && last.priceCents == span.priceCents && last.error == span.error) {
+                out[out.lastIndex] = last.copy(firstAt = minOf(last.firstAt, span.from))
+            } else out += Group(span.status, span.priceCents, span.from, span.to, span.error)
         }
         return out
     }

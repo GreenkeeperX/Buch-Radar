@@ -194,7 +194,19 @@ interface BookDao {
     @Query("SELECT * FROM check_run WHERE id = 1")
     fun observeRun(): Flow<CheckRun?>
     @Insert
-    suspend fun insertHistory(check: CheckHistory)
+    suspend fun insertHistoryRow(check: CheckHistory)
+    @Query("SELECT * FROM check_history WHERE isbn = :isbn AND source = :source ORDER BY checkedAt DESC, id DESC LIMIT 1")
+    suspend fun lastHistory(isbn: String, source: String): CheckHistory?
+    @Query("UPDATE check_history SET confirmedAt = :at WHERE id = :id")
+    suspend fun confirmHistory(id: Long, at: Long)
+
+    /** Stores only changes per ISBN and source: an equal result just moves the last row's confirmation time. */
+    @androidx.room.Transaction
+    suspend fun insertHistory(check: CheckHistory) {
+        val last = lastHistory(check.isbn, check.source)
+        if (last != null && last.sameResultAs(check) && check.checkedAt >= last.seenAt) confirmHistory(last.id, check.checkedAt)
+        else insertHistoryRow(check)
+    }
     @Query("SELECT * FROM check_history WHERE isbn = :isbn AND source = 'momox' ORDER BY checkedAt DESC LIMIT 30")
     fun observeHistory(isbn: String): Flow<List<CheckHistory>>
     /** Successful offers of all books, for the best-price marker in the list. */
@@ -205,11 +217,18 @@ interface BookDao {
     fun observeLatest(source: String): Flow<List<CheckHistory>>
     @Query("SELECT * FROM check_history WHERE source = :source AND id IN (SELECT MAX(id) FROM check_history WHERE source = :source GROUP BY isbn)")
     suspend fun latest(source: String): List<CheckHistory>
+    /** Full stored history of one ISBN for several sources, oldest first (price chart). */
+    @Query("SELECT * FROM check_history WHERE isbn = :isbn AND source IN (:sources) ORDER BY checkedAt")
+    fun observeHistoryOf(isbn: String, sources: List<String>): Flow<List<CheckHistory>>
     /** Newest row per buyer and ISBN for several sources (further cash buyers). */
     @Query("SELECT * FROM check_history WHERE source IN (:sources) AND id IN (SELECT MAX(id) FROM check_history WHERE source IN (:sources) GROUP BY source, isbn)")
     fun observeLatestOf(sources: List<String>): Flow<List<CheckHistory>>
     @Query("DELETE FROM check_history WHERE source = :source")
     suspend fun deleteSource(source: String)
-    @Query("DELETE FROM check_history WHERE id NOT IN (SELECT id FROM check_history ORDER BY checkedAt DESC LIMIT 3000)")
-    suspend fun pruneHistory()
+    /** Per ISBN and source at most [HISTORY_PER_SOURCE] changes and nothing older than three years. */
+    @Query("""DELETE FROM check_history WHERE checkedAt < :cutoff OR id IN (SELECT h.id FROM check_history h WHERE
+        (SELECT COUNT(*) FROM check_history n WHERE n.isbn = h.isbn AND n.source = h.source AND
+         (n.checkedAt > h.checkedAt OR (n.checkedAt = h.checkedAt AND n.id > h.id))) >= 200)""")
+    suspend fun pruneHistoryBefore(cutoff: Long)
+    suspend fun pruneHistory() = pruneHistoryBefore(System.currentTimeMillis() - 3L * 365 * 86_400_000L)
 }

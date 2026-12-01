@@ -67,6 +67,7 @@ fun BookDetailsScreen(
     }
     val booklookerRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER).collectAsState(initial = emptyList())
     val booklookerRow = booklookerRows.firstOrNull { book.isbn.isNotBlank() && it.isbn == book.isbn && it.status != "INVALID" }
+    val buyerHistory by dao.observeHistoryOf(book.isbn, de.buchradar.app.network.Buyers.sourceIds).collectAsState(initial = emptyList())
     val buyerRows by dao.observeLatestOf(de.buchradar.app.network.Buyers.sourceIds).collectAsState(initial = emptyList())
     val bookBuyerRows = buyerRows.filter { book.isbn.isNotBlank() && it.isbn == book.isbn }
         .sortedWith(compareByDescending<de.buchradar.app.data.CheckHistory> { it.priceCents ?: -1 }.thenBy { it.source })
@@ -130,7 +131,7 @@ fun BookDetailsScreen(
                     val momoxOffer = BuyerOffer("Momox", de.buchradar.app.domain.BookListQuery.offeredCents(book), book.lastCheckedAt, null)
                     val others = bookBuyerRows.map { row ->
                         BuyerOffer(row.buyer ?: de.buchradar.app.network.Buyers.label(row.source), row.priceCents.takeIf { row.status == "BUYS" },
-                            row.checkedAt, BooklookerRefresh.minCents(context, row.source), unknown = row.status == "UNKNOWN")
+                            row.seenAt, BooklookerRefresh.minCents(context, row.source), unknown = row.status == "UNKNOWN")
                     }
                     val offers = (listOf(momoxOffer) + others).sortedWith(
                         compareByDescending<BuyerOffer> { it.cents ?: -1 }.thenBy { it.unknown }.thenBy { it.at == null })
@@ -142,7 +143,7 @@ fun BookDetailsScreen(
                 // Marketplaces: asking prices of other sellers, never a confirmed sale.
                 val booklookerLine = booklookerRow?.let { row ->
                     de.buchradar.app.network.Booklooker.detail(de.buchradar.app.network.Booklooker.Overview(row.offers ?: 0, row.offers ?: 0, row.priceCents)) +
-                        " Stand " + java.text.SimpleDateFormat("dd.MM.", java.util.Locale.GERMANY).format(java.util.Date(row.checkedAt))
+                        " Stand " + java.text.SimpleDateFormat("dd.MM.", java.util.Locale.GERMANY).format(java.util.Date(row.seenAt))
                 } ?: booklookerSimilar
                 val marketLines = listOfNotNull(booklookerLine, ebayHint)
                 if (book.soldAt == null && marketLines.isNotEmpty()) {
@@ -196,15 +197,16 @@ fun BookDetailsScreen(
                 de.buchradar.app.domain.BestPrice.of(history, de.buchradar.app.domain.BookListQuery.offeredCents(book))?.let { best ->
                     item { BestPriceMark(best, long = true) }
                 }
+                if (history.isNotEmpty()) item { PriceChart(history, buyerHistory) }
                 if (history.isEmpty()) item { Text("Noch kein gespeicherter Verlauf. Neue Prüfungen erscheinen hier.", color = scheme.onSurfaceVariant) }
                 // Equal results in a row are one line; only the latest few unless the whole history is opened.
-                val groups = de.buchradar.app.domain.HistoryGroups.of(history.map { Triple(it.status, it.priceCents, it.checkedAt) }, history.map { it.error })
+                val groups = de.buchradar.app.domain.HistoryGroups.of(history.map { de.buchradar.app.domain.HistoryGroups.Span(it.status, it.priceCents, it.checkedAt, it.seenAt, it.error) })
                 val shown = if (showAllHistory) groups else groups.take(HISTORY_PREVIEW)
                 items(shown, key = { "h_${it.lastAt}_${it.status}" }) { group ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            val span = if (group.count == 1) formatDateTime(group.lastAt)
-                                else "${group.count}× · ${java.text.SimpleDateFormat("dd.MM.", java.util.Locale.GERMANY).format(java.util.Date(group.firstAt))}–" +
+                            val span = if (group.single) formatDateTime(group.lastAt)
+                                else "${java.text.SimpleDateFormat("dd.MM.", java.util.Locale.GERMANY).format(java.util.Date(group.firstAt))}–" +
                                     java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.GERMANY).format(java.util.Date(group.lastAt))
                             Text(span, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
                             group.error?.let { Text(it, color = scheme.error, style = MaterialTheme.typography.bodyMedium) }

@@ -26,8 +26,17 @@ data class CheckHistory(
     /** Buyer named by a comparison source (e.g. "Studibuch"); null for direct sources. */
     val buyer: String? = null,
     /** Number of offers behind [priceCents] for listing sources such as booklooker; null for buy-back offers. */
-    val offers: Int? = null
+    val offers: Int? = null,
+    /** Last time the same result was seen again; repeated equal checks update this instead of adding rows. */
+    val confirmedAt: Long? = null
 ) {
+    /** When this result was last seen (first check or latest confirmation). */
+    val seenAt: Long get() = confirmedAt ?: checkedAt
+
+    /** Same answer as [other] (status, price, offer count, buyer and error text). */
+    fun sameResultAs(other: CheckHistory) = status == other.status && priceCents == other.priceCents && offers == other.offers &&
+        buyer == other.buyer && error == other.error
+
     companion object { const val SOURCE_MOMOX = "momox"; const val SOURCE_BOOKLOOKER = "booklooker"; const val SOURCE_REBUY = "rebuy" }
 }
 

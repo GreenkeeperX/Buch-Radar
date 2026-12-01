@@ -874,8 +874,8 @@ class MainActivity : ComponentActivity() {
                                             val momox = de.buchradar.app.domain.BookListQuery.offeredCents(book)
                                             de.buchradar.app.domain.Elsewhere.note(momox, book.lastCheckedAt,
                                                 buyersByIsbn[book.isbn].orEmpty().filter { it.status == "BUYS" && it.priceCents != null }
-                                                    .map { de.buchradar.app.domain.Elsewhere.BuyBack(it.buyer ?: de.buchradar.app.network.Buyers.label(it.source), it.priceCents!!, it.checkedAt) },
-                                                booklookerByIsbn[book.isbn]?.let { de.buchradar.app.network.Booklooker.clearlyAbove(it.checkedAt, it.offers, it.priceCents, momox, now) } == true,
+                                                    .map { de.buchradar.app.domain.Elsewhere.BuyBack(it.buyer ?: de.buchradar.app.network.Buyers.label(it.source), it.priceCents!!, it.seenAt) },
+                                                booklookerByIsbn[book.isbn]?.let { de.buchradar.app.network.Booklooker.clearlyAbove(it.seenAt, it.offers, it.priceCents, momox, now) } == true,
                                                 now)
                                         }
                                     )
