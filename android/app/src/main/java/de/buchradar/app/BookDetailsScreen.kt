@@ -68,6 +68,7 @@ fun BookDetailsScreen(
     val booklookerRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER).collectAsState(initial = emptyList())
     val booklookerRow = booklookerRows.firstOrNull { book.isbn.isNotBlank() && it.isbn == book.isbn && it.status != "INVALID" }
     val similarRow = booklookerRows.firstOrNull { book.isbn.isBlank() && it.isbn == de.buchradar.app.network.Booklooker.bookKey(book.id) }
+    val bookbotRows by dao.observeLatest("bookbot").collectAsState(initial = emptyList())
     val buonoRows by dao.observeLatest("buono").collectAsState(initial = emptyList())
     val kleinanzeigenRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_KLEINANZEIGEN).collectAsState(initial = emptyList())
     val offerMarks by dao.observeOfferMarks().collectAsState(initial = emptyList())
@@ -170,6 +171,9 @@ fun BookDetailsScreen(
                         }
                         if (text != null) item { Text(text, style = MaterialTheme.typography.bodyMedium) }
                     }
+                    bookbotRows.firstOrNull { it.isbn == book.isbn }?.let { row -> de.buchradar.app.network.Bookbot.detail(row.detail)?.let { line ->
+                        item { Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    } }
                     items(offers, key = { "offer_" + it.name }) { offer ->
                         BuyerOfferRow(offer, bestCents, onMark = { mark ->
                             scope.launch {
@@ -248,13 +252,14 @@ fun BookDetailsScreen(
                 val series = priceSeries(history, buyerHistory)
                 if (history.isNotEmpty() || buyerHistory.isNotEmpty()) item { PriceChart(series, hiddenSources) { hiddenSources = it } }
                 val sourceNames = series.associate { it.id to it.label }
-                if (history.isEmpty()) item { Text("Noch kein gespeicherter Verlauf. Neue Prüfungen erscheinen hier.", color = scheme.onSurfaceVariant) }
+                if (history.isEmpty() && buyerHistory.isEmpty()) item { Text("Noch kein gespeicherter Verlauf. Neue Prüfungen erscheinen hier.", color = scheme.onSurfaceVariant) }
                 // Equal results in a row are one line; only the latest few unless the whole history is opened.
                 val groups = de.buchradar.app.domain.HistoryGroups.of(
                     (history + buyerHistory.filter { it.status in setOf("BUYS", "NOT_BUYING", "OFFERS", "NO_OFFERS") })
                         .filter { it.source !in hiddenSources }
                         .map { de.buchradar.app.domain.HistoryGroups.Span(it.status, it.priceCents, it.checkedAt, it.seenAt, it.error, it.source) })
-                val shown = if (showAllHistory) groups else groups.take(HISTORY_PREVIEW)
+                // Current prices stand at the top; below the chart only the link to the full history.
+                val shown = if (showAllHistory) groups else emptyList()
                 items(shown, key = { "h_${it.source}_${it.lastAt}_${it.status}" }) { group ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -277,9 +282,9 @@ fun BookDetailsScreen(
                         Text(label, style = MaterialTheme.typography.titleMedium, color = color)
                     }
                 }
-                if (groups.size > HISTORY_PREVIEW) item {
+                if (groups.isNotEmpty()) item {
                     TextButton(onClick = { showAllHistory = !showAllHistory }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(if (showAllHistory) "Weniger anzeigen" else "Ganzen Verlauf anzeigen (${groups.size} Einträge)")
+                        Text(if (showAllHistory) "Verlauf ausblenden" else "Ganzen Verlauf zeigen (${groups.size} Einträge)")
                     }
                 }
                 book.metadataSource?.let { source -> item {
@@ -291,4 +296,3 @@ fun BookDetailsScreen(
 }
 
 
-private const val HISTORY_PREVIEW = 5

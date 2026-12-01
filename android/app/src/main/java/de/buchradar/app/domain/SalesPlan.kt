@@ -8,8 +8,17 @@ package de.buchradar.app.domain
  */
 object SalesPlan {
     const val EXACT_BUYERS = 14
-    /** Known minimum values in cent; Momox buys from 10 €. */
-    val DEFAULT_MINIMUMS = mapOf("momox" to 1_000)
+    /**
+     * Known minimum values (or free-shipping thresholds that act like one) in cent, as of 01.12.2026:
+     * Momox 10 € (Ankaufsbedingungen); rebuy free shipping from 10 € (rebuy.de/verkaufen/buecher); 1000Books free
+     * shipping from 15 € (their cart answer "freeShippingAt": 15); ZOXS free shipping from 50 € (trusted.de, to be
+     * confirmed); Buchmaxe 15 € (comparison page). medifanten and Resell-Radar: none known.
+     * Werzahltmehr buyers ("wzm-<slug>") use the same values as the direct buyer.
+     */
+    val DEFAULT_MINIMUMS = mapOf("momox" to 1_000, "rebuy" to 1_000, "1000books" to 1_500, "zoxs" to 5_000, "buchmaxe" to 1_500)
+
+    /** Minimum for a source; values read from the buyer itself (e.g. Buchlando 20 €) win over [DEFAULT_MINIMUMS]. */
+    fun minimumOf(source: String, read: Map<String, Int>): Int? = read[source] ?: DEFAULT_MINIMUMS[source.removePrefix("wzm-")]
 
     data class Assignment(val buyer: String, val cents: Int)
     data class BuyerTotal(val buyer: String, val count: Int, val sumCents: Int, val minCents: Int?, val reached: Boolean)

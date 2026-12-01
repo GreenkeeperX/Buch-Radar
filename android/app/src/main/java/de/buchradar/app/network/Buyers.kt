@@ -239,7 +239,7 @@ object WerzahltmehrBuyer : BuyerSource {
 }
 
 object Buyers {
-    val all: List<BuyerSource> = listOf(RebuyBuyer, StudibuchBuyer, BuchlandoBuyer, BuchmaxeBuyer, WerzahltmehrBuyer, KleinanzeigenSource, BuonoSource)
+    val all: List<BuyerSource> = listOf(RebuyBuyer, StudibuchBuyer, BuchlandoBuyer, BuchmaxeBuyer, WerzahltmehrBuyer, KleinanzeigenSource, BuonoSource, BookbotSource)
     val sourceIds get() = all.map { it.id }
     fun label(id: String) = all.firstOrNull { it.id == id }?.label ?: id
 }

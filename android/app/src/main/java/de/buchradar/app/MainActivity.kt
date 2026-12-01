@@ -924,8 +924,8 @@ class MainActivity : ComponentActivity() {
                                         }
                                         book.id to map
                                     }.filterValues { it.isNotEmpty() }
-                                    val minimums = de.buchradar.app.domain.SalesPlan.DEFAULT_MINIMUMS +
-                                        offers.values.flatMap { it.keys }.distinct().mapNotNull { src -> BooklookerRefresh.minCents(context, src)?.let { src to it } }
+                                    val read = offers.values.flatMap { it.keys }.distinct().mapNotNull { src -> BooklookerRefresh.minCents(context, src)?.let { src to it } }.toMap()
+                                    val minimums = offers.values.flatMap { it.keys }.distinct().mapNotNull { src -> de.buchradar.app.domain.SalesPlan.minimumOf(src, read)?.let { src to it } }.toMap()
                                     de.buchradar.app.domain.SalesPlan.plan(offers, minimums)
                                 }
                                 de.buchradar.app.domain.SalesPlan.current = plan

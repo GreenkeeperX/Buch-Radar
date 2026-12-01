@@ -19,6 +19,7 @@ import de.buchradar.app.network.Buyers
 import de.buchradar.app.network.WerzahltmehrBuyer
 import de.buchradar.app.network.KleinanzeigenSource
 import de.buchradar.app.network.BuonoSource
+import de.buchradar.app.network.BookbotSource
 import de.buchradar.app.network.WerzahltmehrSource
 import de.buchradar.app.network.SourceStop
 import de.buchradar.app.network.SourceGuard
@@ -77,9 +78,10 @@ object BooklookerRefresh {
             diagnostics.edit().putBoolean("studibuch_sign_fix", true).apply()
         }
         var left = false
-        for (buyer in Buyers.all) if (enabled(context, buyer) && buyer != WerzahltmehrBuyer && buyer != KleinanzeigenSource && buyer != BuonoSource) left = runBuyer(context, buyer) || left
+        for (buyer in Buyers.all) if (enabled(context, buyer) && buyer != WerzahltmehrBuyer && buyer != KleinanzeigenSource && buyer != BuonoSource && buyer != BookbotSource) left = runBuyer(context, buyer) || left
         if (enabled(context, KleinanzeigenSource)) left = runKleinanzeigen(context) || left
         if (enabled(context, BuonoSource)) left = runBuono(context) || left
+        if (enabled(context, BookbotSource)) left = runBookbot(context) || left
         if (enabled(context, WerzahltmehrBuyer)) left = runWerzahltmehr(context) || left
         return runBooklooker(context) || left
     }
@@ -191,6 +193,24 @@ object BooklookerRefresh {
             done++
         }
         if (done > 0) AppLog.add(context, "BUONO: $done Bücher abgefragt")
+        return due.size > done
+    }
+
+    /** Bookbot: commission estimate per ISBN, stored as "want|min|max" (never a buy-back price). */
+    private suspend fun runBookbot(context: Context): Boolean {
+        if (System.currentTimeMillis() < BookbotSource.pausedUntil(context)) return false
+        val dao = BuchRadarDatabase.get(context).bookDao()
+        val latest = dao.latest(BookbotSource.id).associate { it.isbn to it.seenAt }
+        val due = Booklooker.due(dao.getAll().map { it.isbn to it.soldAt }, latest, System.currentTimeMillis(), intervalMillis(context))
+            .filter { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it) == it }
+        var done = 0
+        for (isbn in due.take(BookbotSource.batch)) {
+            val e = try { BookbotSource.estimate(context, isbn) } catch (stop: SourceStop) { AppLog.add(context, "${stop.message}; Pause"); return false } ?: return true
+            dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = System.currentTimeMillis(), status = if (e.want) "ESTIMATE" else "NOT_BUYING",
+                priceCents = e.minCents, source = BookbotSource.id, detail = de.buchradar.app.network.Bookbot.encode(e)))
+            done++
+        }
+        if (done > 0) AppLog.add(context, "Bookbot: $done Bücher geschätzt")
         return due.size > done
     }
 
