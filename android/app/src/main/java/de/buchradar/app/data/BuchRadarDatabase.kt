@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [BookEntity::class, PendingCheck::class, CheckHistory::class, CheckRun::class, OfferMark::class], version = 8, exportSchema = true)
+@Database(entities = [BookEntity::class, PendingCheck::class, CheckHistory::class, CheckRun::class, OfferMark::class], version = 9, exportSchema = true)
 abstract class BuchRadarDatabase : RoomDatabase() {
     abstract fun bookDao(): BookDao
 
@@ -15,8 +15,12 @@ abstract class BuchRadarDatabase : RoomDatabase() {
         @Volatile private var instance: BuchRadarDatabase? = null
         fun get(context: Context): BuchRadarDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, BuchRadarDatabase::class.java, "buchradar.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                 .build().also { instance = it }
+        }
+        /** Aggregate column for marketplace ads (Kleinanzeigen). */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) { db.execSQL("ALTER TABLE check_history ADD COLUMN detail TEXT") }
         }
         /** Per-book user decisions about other buyers' offers (ignore / confirm an unusual price). */
         val MIGRATION_7_8 = object : Migration(7, 8) {

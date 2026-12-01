@@ -81,7 +81,7 @@ class DatabaseRegressionTest {
             db.execSQL("INSERT INTO books VALUES ('9780804429573','Test','Autor',2000,NULL,'AVAILABLE',563,100,10,200)")
             db.version = 4
         }
-        val db = Room.databaseBuilder(context, BuchRadarDatabase::class.java, name).addMigrations(BuchRadarDatabase.MIGRATION_4_5, BuchRadarDatabase.MIGRATION_5_6, BuchRadarDatabase.MIGRATION_6_7).build()
+        val db = Room.databaseBuilder(context, BuchRadarDatabase::class.java, name).addMigrations(BuchRadarDatabase.MIGRATION_4_5, BuchRadarDatabase.MIGRATION_5_6, BuchRadarDatabase.MIGRATION_6_7, BuchRadarDatabase.MIGRATION_7_8, BuchRadarDatabase.MIGRATION_8_9).build()
         try {
             val stored = db.bookDao().getIncludingSold().single()
             assertEquals("Test", stored.title); assertEquals(200L, stored.soldAt)
@@ -105,7 +105,7 @@ class DatabaseRegressionTest {
             db.execSQL("INSERT INTO check_history (isbn, checkedAt, status, priceCents) VALUES ('9780804429573', 150, 'AVAILABLE', 563)")
             db.version = 5
         }
-        val db = Room.databaseBuilder(context, BuchRadarDatabase::class.java, name).addMigrations(BuchRadarDatabase.MIGRATION_5_6, BuchRadarDatabase.MIGRATION_6_7).build()
+        val db = Room.databaseBuilder(context, BuchRadarDatabase::class.java, name).addMigrations(BuchRadarDatabase.MIGRATION_5_6, BuchRadarDatabase.MIGRATION_6_7, BuchRadarDatabase.MIGRATION_7_8, BuchRadarDatabase.MIGRATION_8_9).build()
         try {
             // Two equal checks collapse into one row confirmed at the later time.
             val history = db.bookDao().observeOffers().first().single()

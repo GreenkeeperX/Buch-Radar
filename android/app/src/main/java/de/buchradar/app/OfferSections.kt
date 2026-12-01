@@ -27,7 +27,9 @@ import java.util.Locale
 data class BuyerOffer(val name: String, val cents: Int?, val at: Long?, val minCents: Int?, val unknown: Boolean = false,
                       val source: String = "", val check: OfferCheck.Status = OfferCheck.Status.OK,
                       /** Sum of this buyer's current offers over all unsold books, for the minimum-value line. */
-                      val totalCents: Int? = null)
+                      val totalCents: Int? = null,
+                      /** Older than the staleness limit: shown greyed with its date, counts nowhere until renewed. */
+                      val stale: Boolean = false)
 
 private fun stand(at: Long) = SimpleDateFormat("dd.MM. HH:mm", Locale.GERMANY).format(Date(at))
 private fun euro(cents: Int) = de.buchradar.app.network.Booklooker.euro(cents)
@@ -46,7 +48,7 @@ private fun levelColor(level: OfferRating.Level?): Color {
 /** Summary card: best confirmed buy-back price and who pays it. */
 @Composable
 fun OfferSummary(offers: List<BuyerOffer>) {
-    val best = offers.filter { (it.cents ?: 0) > 0 && it.check == OfferCheck.Status.OK }.maxByOrNull { it.cents!! }
+    val best = offers.filter { (it.cents ?: 0) > 0 && it.check == OfferCheck.Status.OK && !it.stale }.maxByOrNull { it.cents!! }
     val status = LocalStatusColors.current
     Surface(color = if (best != null) status.successContainer else status.neutralContainer, shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth()) {
@@ -72,8 +74,8 @@ fun OfferSummary(offers: List<BuyerOffer>) {
 fun BuyerOfferRow(offer: BuyerOffer, bestCents: Int?, onMark: ((String?) -> Unit)? = null) {
     val ignored = offer.check == OfferCheck.Status.IGNORED
     val unusual = offer.check == OfferCheck.Status.UNUSUAL
-    val level = if (offer.unknown || offer.at == null || ignored || unusual) null else OfferRating.rate(offer.cents, bestCents)
-    val color = when { ignored -> MaterialTheme.colorScheme.outline; unusual -> LocalStatusColors.current.caution; else -> levelColor(level) }
+    val level = if (offer.unknown || offer.at == null || ignored || unusual || offer.stale) null else OfferRating.rate(offer.cents, bestCents)
+    val color = when { ignored || offer.stale -> MaterialTheme.colorScheme.outline; unusual -> LocalStatusColors.current.caution; else -> levelColor(level) }
     val amount = when {
         offer.at == null -> "nicht geprüft"
         offer.unknown -> "kennt die ISBN nicht"
@@ -82,6 +84,7 @@ fun BuyerOfferRow(offer: BuyerOffer, bestCents: Int?, onMark: ((String?) -> Unit
     }
     val ratingWord = when {
         ignored -> "ignoriert"
+        offer.stale -> "veraltet"
         unusual -> "ungewöhnlich, bitte prüfen"
         else -> when (level) { OfferRating.Level.GOOD -> "gut"; OfferRating.Level.OKAY -> "mittel"; OfferRating.Level.LOW -> "niedrig"; OfferRating.Level.NONE -> ""; null -> "" }
     }
@@ -91,7 +94,7 @@ fun BuyerOfferRow(offer: BuyerOffer, bestCents: Int?, onMark: ((String?) -> Unit
             Box(Modifier.size(12.dp).clip(CircleShape).background(color))
             Column(Modifier.weight(1f)) {
                 Text(offer.name, style = MaterialTheme.typography.bodyLarge, color = if (ignored) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface)
-                offer.at?.let { Text("Stand ${stand(it)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                offer.at?.let { Text((if (offer.stale) "Stand vom " else "Stand ") + stand(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 offer.minCents?.let { min -> MinimumLine(min, offer.totalCents) }
             }
             Column(horizontalAlignment = Alignment.End) {

@@ -68,6 +68,7 @@ fun BookDetailsScreen(
     val booklookerRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER).collectAsState(initial = emptyList())
     val booklookerRow = booklookerRows.firstOrNull { book.isbn.isNotBlank() && it.isbn == book.isbn && it.status != "INVALID" }
     val similarRow = booklookerRows.firstOrNull { book.isbn.isBlank() && it.isbn == de.buchradar.app.network.Booklooker.bookKey(book.id) }
+    val kleinanzeigenRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_KLEINANZEIGEN).collectAsState(initial = emptyList())
     val offerMarks by dao.observeOfferMarks().collectAsState(initial = emptyList())
     val buyerHistory by dao.observeOtherHistory(book.isbn).collectAsState(initial = emptyList())
     val buyerRows by dao.observeLatestBuyers().collectAsState(initial = emptyList())
@@ -147,9 +148,11 @@ fun BookDetailsScreen(
                             source = row.source, check = statuses[row.source] ?: de.buchradar.app.domain.OfferCheck.Status.OK,
                             totalCents = buyerRows.filter { it.source == row.source && it.status == "BUYS" }.sumOf { it.priceCents ?: 0 })
                     }
-                    val offers = (listOf(momoxOffer.copy(check = statuses["momox"] ?: de.buchradar.app.domain.OfferCheck.Status.OK)) + others).sortedWith(
+                    val interval = BooklookerRefresh.intervalMillis(context)
+                    val offers = (listOf(momoxOffer.copy(check = statuses["momox"] ?: de.buchradar.app.domain.OfferCheck.Status.OK)) + others)
+                        .map { it.copy(stale = it.at != null && de.buchradar.app.domain.Staleness.stale(it.at, System.currentTimeMillis(), interval)) }.sortedWith(
                         compareByDescending<BuyerOffer> { it.cents ?: -1 }.thenBy { it.unknown }.thenBy { it.at == null })
-                    val bestCents = offers.filter { it.check == de.buchradar.app.domain.OfferCheck.Status.OK }.mapNotNull { it.cents }.filter { it > 0 }.maxOrNull()
+                    val bestCents = offers.filter { it.check == de.buchradar.app.domain.OfferCheck.Status.OK && !it.stale }.mapNotNull { it.cents }.filter { it > 0 }.maxOrNull()
                     item { HorizontalDivider(); SectionTitle("Ankäufer") }
                     item { OfferSummary(offers) }
                     items(offers, key = { "offer_" + it.name }) { offer ->
@@ -170,7 +173,11 @@ fun BookDetailsScreen(
                         " Stand " + java.text.SimpleDateFormat("dd.MM.", java.util.Locale.GERMANY).format(java.util.Date(row.seenAt))
                     else "Bei booklooker derzeit keine Angebote mit gleichem Titel und Autor."
                 } ?: booklookerSimilar
-                val marketLines = listOfNotNull(booklookerLine, ebayHint)
+                val kleinanzeigenLine = kleinanzeigenRows.firstOrNull { it.isbn == book.isbn.ifBlank { de.buchradar.app.network.Booklooker.bookKey(book.id) } }?.let { row ->
+                    de.buchradar.app.network.Kleinanzeigen.Summary.decode(row.detail)?.let(de.buchradar.app.network.Kleinanzeigen::detail)
+                        ?: "Bei Kleinanzeigen derzeit keine passenden Anzeigen."
+                }
+                val marketLines = listOfNotNull(booklookerLine, kleinanzeigenLine, ebayHint)
                 if (book.soldAt == null && marketLines.isNotEmpty()) {
                     item { SectionTitle(if (book.isbn.isBlank()) "Marktplätze (ähnliche Angebote)" else "Marktplätze (Angebotspreise)") }
                     items(marketLines) { MarketplaceLine(it) }

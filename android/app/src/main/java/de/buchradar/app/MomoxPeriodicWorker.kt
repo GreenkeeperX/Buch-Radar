@@ -34,7 +34,7 @@ class MomoxQueueWorker(context: Context, params: WorkerParameters) : CoroutineWo
         if (MomoxCheckCoordinator.drain(applicationContext)) Result.retry()
         else {
             notifyResult()
-            BooklookerRefresh.schedule(applicationContext)
+            BooklookerRefresh.schedule(applicationContext, now = true)
             Result.success()
         }
     } catch (cancelled: CancellationException) {

@@ -28,16 +28,18 @@ data class CheckHistory(
     /** Number of offers behind [priceCents] for listing sources such as booklooker; null for buy-back offers. */
     val offers: Int? = null,
     /** Last time the same result was seen again; repeated equal checks update this instead of adding rows. */
-    val confirmedAt: Long? = null
+    val confirmedAt: Long? = null,
+    /** Compact aggregate of marketplace ads (Kleinanzeigen); never personal data. */
+    val detail: String? = null
 ) {
     /** When this result was last seen (first check or latest confirmation). */
     val seenAt: Long get() = confirmedAt ?: checkedAt
 
     /** Same answer as [other] (status, price, offer count, buyer and error text). */
     fun sameResultAs(other: CheckHistory) = status == other.status && priceCents == other.priceCents && offers == other.offers &&
-        buyer == other.buyer && error == other.error
+        buyer == other.buyer && error == other.error && detail == other.detail
 
-    companion object { const val SOURCE_MOMOX = "momox"; const val SOURCE_BOOKLOOKER = "booklooker"; const val SOURCE_REBUY = "rebuy" }
+    companion object { const val SOURCE_MOMOX = "momox"; const val SOURCE_BOOKLOOKER = "booklooker"; const val SOURCE_REBUY = "rebuy"; const val SOURCE_KLEINANZEIGEN = "kleinanzeigen" }
 }
 
 @Entity(tableName = "check_run")

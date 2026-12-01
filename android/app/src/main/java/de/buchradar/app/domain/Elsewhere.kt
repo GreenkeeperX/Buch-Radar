@@ -22,10 +22,10 @@ object Elsewhere {
         val text get() = prefix + buyer.orEmpty()
     }
 
-    fun note(momoxOfferCents: Int?, momoxCheckedAt: Long?, buyBacks: List<BuyBack>, marketplaceAbove: Boolean, now: Long): Note? {
-        val best = buyBacks.filter { now - it.at <= FRESH_MILLIS && it.cents > 0 }.maxByOrNull { it.cents }
+    fun note(momoxOfferCents: Int?, momoxCheckedAt: Long?, buyBacks: List<BuyBack>, marketplaceAbove: Boolean, now: Long, freshMillis: Long = FRESH_MILLIS): Note? {
+        val best = buyBacks.filter { now - it.at <= freshMillis && it.cents > 0 }.maxByOrNull { it.cents }
         if (momoxOfferCents == null && best != null) return Note("Ankauf bei ", best.buyer, sure = true)
-        val momoxFresh = momoxCheckedAt != null && now - momoxCheckedAt <= FRESH_MILLIS
+        val momoxFresh = momoxCheckedAt != null && now - momoxCheckedAt <= freshMillis
         if (momoxOfferCents != null && momoxFresh && best != null && best.cents >= momoxOfferCents + MIN_BUYBACK_GAP_CENTS)
             return Note("Mehr bei ", best.buyer, sure = true)
         if (!marketplaceAbove) return null
@@ -154,4 +154,11 @@ object BuyerGroups {
             market.takeIf { it.isNotEmpty() }?.let { Group(MARKET, "Nur Marktplätze", it, 0) },
             none.takeIf { it.isNotEmpty() }?.let { Group(NONE, "Kein Ankauf", it, 0) })
     }
+}
+
+
+/** When a stored price counts as outdated: older than twice the check interval, at least three days. */
+object Staleness {
+    fun limitMillis(intervalMillis: Long): Long = maxOf(3 * 86_400_000L, 2 * intervalMillis)
+    fun stale(at: Long?, now: Long, intervalMillis: Long): Boolean = at == null || now - at > limitMillis(intervalMillis)
 }

@@ -196,6 +196,8 @@ class MainActivity : ComponentActivity() {
                 val offersByIsbn = remember(offerHistory) { offerHistory.groupBy { it.isbn } }
                 val booklookerRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER).collectAsState(initial = emptyList())
                 val booklookerByIsbn = remember(booklookerRows) { booklookerRows.associateBy { it.isbn } }
+                val kleinanzeigenRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_KLEINANZEIGEN).collectAsState(initial = emptyList())
+                val kleinanzeigenByKey = remember(kleinanzeigenRows) { kleinanzeigenRows.associate { it.isbn to de.buchradar.app.network.Kleinanzeigen.Summary.decode(it.detail) } }
                 val buyerRows by dao.observeLatestBuyers().collectAsState(initial = emptyList())
                 val buyersByIsbn = remember(buyerRows) {
                     val now = System.currentTimeMillis()
@@ -888,14 +890,16 @@ class MainActivity : ComponentActivity() {
                                 fun bestBuyerOf(book: BookEntity): de.buchradar.app.domain.BuyerGroups.Best? {
                                     if (book.isbn.isBlank()) return null
                                     val momox = de.buchradar.app.domain.BookListQuery.offeredCents(book)
-                                    val bought = buyersByIsbn[book.isbn].orEmpty().filter { it.status == "BUYS" && it.priceCents != null }
+                                    val freshLimit = de.buchradar.app.domain.Staleness.limitMillis(BooklookerRefresh.intervalMillis(context))
+                                    val bought = buyersByIsbn[book.isbn].orEmpty().filter { it.status == "BUYS" && it.priceCents != null && System.currentTimeMillis() - it.seenAt <= freshLimit }
                                     val marks = marksByIsbn[book.isbn].orEmpty()
                                     val checked = de.buchradar.app.domain.OfferCheck.statuses(
                                         listOf(de.buchradar.app.domain.OfferCheck.Offer("momox", momox)) + bought.map { de.buchradar.app.domain.OfferCheck.Offer(it.source, it.priceCents) },
                                         marks.filter { it.mark == de.buchradar.app.data.OfferMark.IGNORE }.map { it.source }.toSet(),
                                         marks.filter { it.mark == de.buchradar.app.data.OfferMark.CONFIRM }.associate { it.source to it.priceCents },
                                         booklookerByIsbn[book.isbn]?.takeIf { (it.offers ?: 0) > 0 }?.priceCents)
-                                    val candidates = listOfNotNull(momox?.let { de.buchradar.app.domain.BuyerGroups.Best("momox", "Momox", it) }) +
+                                    val momoxFresh = book.lastCheckedAt != null && System.currentTimeMillis() - book.lastCheckedAt <= freshLimit
+                                    val candidates = listOfNotNull(momox?.takeIf { momoxFresh }?.let { de.buchradar.app.domain.BuyerGroups.Best("momox", "Momox", it) }) +
                                         bought.filter { checked[it.source] == de.buchradar.app.domain.OfferCheck.Status.OK }
                                             .map { de.buchradar.app.domain.BuyerGroups.Best(it.source, it.buyer ?: de.buchradar.app.network.Buyers.label(it.source), it.priceCents!!) }
                                     return candidates.maxByOrNull { it.cents }
@@ -921,7 +925,8 @@ class MainActivity : ComponentActivity() {
                                         best = offersByIsbn[book.isbn]?.let { de.buchradar.app.domain.BestPrice.of(it, de.buchradar.app.domain.BookListQuery.offeredCents(book)) },
                                         elsewhere = if (book.isbn.isBlank()) {
                                             // Without ISBN only marketplace matches by title and author: never certain.
-                                            booklookerByIsbn[de.buchradar.app.network.Booklooker.bookKey(book.id)]?.takeIf { (it.offers ?: 0) > 0 && System.currentTimeMillis() - it.seenAt <= 3 * 86_400_000L }
+                                            (booklookerByIsbn[de.buchradar.app.network.Booklooker.bookKey(book.id)]?.takeIf { (it.offers ?: 0) > 0 && System.currentTimeMillis() - it.seenAt <= 3 * 86_400_000L }
+                                                ?: kleinanzeigenRows.firstOrNull { it.isbn == de.buchradar.app.network.Booklooker.bookKey(book.id) && (it.offers ?: 0) > 0 })
                                                 ?.let { de.buchradar.app.domain.Elsewhere.Note(de.buchradar.app.domain.Elsewhere.MAYBE_SELLABLE, null, sure = false) }
                                         } else run {
                                             val now = System.currentTimeMillis()
@@ -936,7 +941,9 @@ class MainActivity : ComponentActivity() {
                                             de.buchradar.app.domain.Elsewhere.note(momox, book.lastCheckedAt,
                                                 bought.filter { checked[it.source] == de.buchradar.app.domain.OfferCheck.Status.OK }
                                                     .map { de.buchradar.app.domain.Elsewhere.BuyBack(it.buyer ?: de.buchradar.app.network.Buyers.label(it.source), it.priceCents!!, it.seenAt) },
-                                                booklookerByIsbn[book.isbn]?.let { de.buchradar.app.network.Booklooker.clearlyAbove(it.seenAt, it.offers, it.priceCents, momox, now) } == true,
+                                                booklookerByIsbn[book.isbn]?.let { de.buchradar.app.network.Booklooker.clearlyAbove(it.seenAt, it.offers, it.priceCents, momox, now,
+                                                    de.buchradar.app.domain.Staleness.limitMillis(BooklookerRefresh.intervalMillis(context))) } == true ||
+                                                    de.buchradar.app.network.Kleinanzeigen.clearlyAbove(kleinanzeigenByKey[book.isbn], momox),
                                                 now)
                                         }
                                     )
