@@ -171,6 +171,14 @@ fun BookDetailsScreen(
                         }
                         if (text != null) item { Text(text, style = MaterialTheme.typography.bodyMedium) }
                     }
+                    // Bonavendi cannot be read by the app; this only opens its public comparison in the browser.
+                    item {
+                        val ctx = LocalContext.current
+                        TextButton(onClick = {
+                            runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                                android.net.Uri.parse("https://www.bonavendi.de/verkaufen/?q=${book.isbn}"))) }
+                        }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Bei Bonavendi vergleichen") }
+                    }
                     bookbotRows.firstOrNull { it.isbn == book.isbn }?.let { row -> de.buchradar.app.network.Bookbot.detail(row.detail)?.let { line ->
                         item { Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     } }

@@ -30,4 +30,15 @@ class SalesPlanTest {
         val plan = SalesPlan.plan(mapOf("a" to mapOf("momox" to 15, "resell" to 55)), mapOf("momox" to 1_000))
         assertEquals("resell", plan.assignments["a"]!!.buyer)
     }
+
+    @Test fun keepingBooksBeatsForcingAMinimum() {
+        // Buchlando would need all three books to reach 20 €, which costs more at rebuy than it gains: the plan keeps
+        // rebuy for a and b and does not force Buchlando; book c (only Buchlando) stays unsold.
+        val offers = mapOf("a" to mapOf("rebuy" to 900, "buchlando" to 950), "b" to mapOf("rebuy" to 800, "buchlando" to 600),
+            "c" to mapOf("buchlando" to 300))
+        val plan = SalesPlan.plan(offers, mapOf("buchlando" to 2_000))
+        assertEquals(1700, plan.sumCents)
+        assertEquals(listOf("c"), plan.unassigned)
+        assertTrue(plan.assignments.values.all { it.buyer == "rebuy" })
+    }
 }
