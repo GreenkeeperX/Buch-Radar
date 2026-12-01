@@ -113,35 +113,27 @@ object BuyerParsers {
 /** One buyer's HTTP side: own limiter, pause after a block, source status in Diagnose. */
 class BuyerHttp(private val id: String, maxCalls: Int, gapMillis: Long) {
     private val limiter = CallLimiter(maxCalls = maxCalls, windowMillis = 10 * 60_000L, gapMillis = gapMillis)
-    private val pauseKey = "${id}_pause_until"
 
-    fun pausedUntil(context: Context): Long =
-        context.applicationContext.getSharedPreferences("buchradar_diagnostics", Context.MODE_PRIVATE).getLong(pauseKey, 0L)
+    fun pausedUntil(context: Context): Long = SourceGuard.pausedUntil(context, id)
 
-    fun stop(context: Context, text: String, pauseMillis: Long): SourceStop {
-        SourceHealth.failure(context, id, text)
-        context.applicationContext.getSharedPreferences("buchradar_diagnostics", Context.MODE_PRIVATE).edit()
-            .putLong(pauseKey, System.currentTimeMillis() + pauseMillis).apply()
-        return SourceStop("$id: $text", pauseMillis)
-    }
+    fun stop(context: Context, text: String, kind: de.buchradar.app.domain.SourceBackoff.Kind = de.buchradar.app.domain.SourceBackoff.Kind.FORMAT): SourceStop =
+        SourceGuard.fail(context, id, kind, text)
 
-    /** Body of a 2xx answer; null when paused or the limiter is busy. Throws [SourceStop] on blocks. */
+    /** Body of a 2xx answer; null when paused or the limiter is busy. Throws [SourceStop] on blocks and failures. */
     suspend fun call(context: Context, client: OkHttpClient, request: Request, maxWaitMillis: Long = 60_000L): String? {
         if (System.currentTimeMillis() < pausedUntil(context)) return null
         val wait = limiter.waitMillis(System.currentTimeMillis())
         if (wait > maxWaitMillis) return null
         if (wait > 0) delay(wait)
         limiter.record(System.currentTimeMillis())
-        val (code, text) = try {
-            withContext(Dispatchers.IO) { client.newCall(request).execute().use { it.code to it.body?.string()?.take(2_000_000) } }
+        val (code, text, retryAfter) = try {
+            withContext(Dispatchers.IO) { client.newCall(request).execute().use { Triple(it.code, it.body?.string()?.take(2_000_000), it.header("Retry-After")?.toLongOrNull()) } }
         } catch (error: IOException) {
-            SourceHealth.failure(context, id, SourceHealth.kind(error)); throw error
+            throw SourceGuard.fail(context, id, de.buchradar.app.domain.SourceBackoff.Kind.TRANSIENT, SourceHealth.kind(error))
         }
         when {
-            code == 429 -> throw stop(context, SourceHealth.kindOfHttp(429), 6 * 3_600_000L)
-            code == 401 || code == 403 -> throw stop(context, SourceHealth.kindOfHttp(code), 24 * 3_600_000L)
-            code !in 200..299 -> throw stop(context, SourceHealth.kindOfHttp(code), 3_600_000L)
-            BuyerParsers.looksBlocked(text) -> throw stop(context, "keine Daten (Sperrseite oder Captcha)", 24 * 3_600_000L)
+            code !in 200..299 -> throw SourceGuard.fail(context, id, SourceGuard.kindOfHttp(code), SourceHealth.kindOfHttp(code), retryAfter)
+            BuyerParsers.looksBlocked(text) -> throw SourceGuard.fail(context, id, de.buchradar.app.domain.SourceBackoff.Kind.ACCESS, "keine Daten (Sperrseite oder Captcha)")
         }
         return text
     }
@@ -183,9 +175,9 @@ object StudibuchBuyer : BuyerSource {
         for (isbn in isbns) {
             val body = http.call(context, buyerClient, Request.Builder().url(BASE + "studibuch/price/" + isbn)
                 .header("Accept", "application/json").header("User-Agent", BROWSER_UA).build()) ?: return out.ifEmpty { null }
-            out[isbn] = BuyerParsers.studibuch(body, isbn) ?: throw http.stop(context, "Antwort nicht lesbar", 24 * 3_600_000L)
+            out[isbn] = BuyerParsers.studibuch(body, isbn) ?: throw http.stop(context, "Antwort nicht lesbar")
         }
-        SourceHealth.success(context, id)
+        SourceGuard.ok(context, id)
         return out
     }
 
@@ -203,8 +195,8 @@ object BuchlandoBuyer : BuyerSource {
         val body = """{"input":"${isbns.joinToString("\\n")}"}"""
         val text = http.call(context, buyerClient, Request.Builder().url(BASE + "lookup").header("Accept", "application/json")
             .header("User-Agent", BROWSER_UA).post(body.toRequestBody("application/json".toMediaType())).build()) ?: return null
-        val parsed = BuyerParsers.buchlando(text, isbns) ?: throw http.stop(context, "Antwort nicht lesbar", 24 * 3_600_000L)
-        SourceHealth.success(context, id)
+        val parsed = BuyerParsers.buchlando(text, isbns) ?: throw http.stop(context, "Antwort nicht lesbar")
+        SourceGuard.ok(context, id)
         return parsed
     }
 
@@ -227,12 +219,12 @@ object BuchmaxeBuyer : BuyerSource {
         }
         val client = buyerClient.newBuilder().cookieJar(jar).build()
         val form = http.call(context, client, Request.Builder().url(URL).header("User-Agent", BROWSER_UA).build()) ?: return null
-        val fields = BuyerParsers.buchmaxeForm(form, isbns) ?: throw http.stop(context, "Formular nicht gefunden", 24 * 3_600_000L)
+        val fields = BuyerParsers.buchmaxeForm(form, isbns) ?: throw http.stop(context, "Formular nicht gefunden")
         val body = FormBody.Builder().apply { fields.forEach { (k, v) -> add(k, v) } }.build()
         val result = http.call(context, client, Request.Builder().url(URL).header("User-Agent", BROWSER_UA).header("Referer", URL).post(body).build())
             ?: return null
-        val parsed = BuyerParsers.buchmaxe(result, isbns) ?: throw http.stop(context, "Antwort nicht lesbar", 24 * 3_600_000L)
-        SourceHealth.success(context, id)
+        val parsed = BuyerParsers.buchmaxe(result, isbns) ?: throw http.stop(context, "Antwort nicht lesbar")
+        SourceGuard.ok(context, id)
         return parsed
     }
 }

@@ -90,7 +90,7 @@ fun rememberAccessDialogs(state: AccessPageState): (Access) -> Unit {
                 catchingOperation { MomoxCheckCoordinator.resumeIfAccessArrived(context) }
             }
             if (access == Access.BOOKLOOKER && result == AccessCheckResult.WORKS) {
-                context.getSharedPreferences("buchradar_diagnostics", android.content.Context.MODE_PRIVATE).edit().remove("booklooker_pause_until").apply()
+                context.getSharedPreferences("buchradar_diagnostics", android.content.Context.MODE_PRIVATE).edit().apply(); de.buchradar.app.network.SourceGuard.resume(context, "booklooker")
                 BooklookerRefresh.schedule(context)
             }
         }

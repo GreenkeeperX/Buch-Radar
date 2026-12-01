@@ -146,7 +146,7 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                     }
                     "log" -> {
                         item { de.buchradar.app.ui.SectionTitle("Quellen") }
-                        items(SourceHealth.SOURCES, key = { "src_" + it.first }) { (id, name) -> SourceRow(name, SourceHealth.read(context, id)) }
+                        items(SourceHealth.SOURCES, key = { "src_" + it.first }) { (id, name) -> SourceRow(id, name, SourceHealth.read(context, id)) }
                         item { HorizontalDivider(); NavRow("Zugänge", "${de.buchradar.app.access.Access.entries.count { de.buchradar.app.access.AccessKeys.origin(it) != de.buchradar.app.access.AccessOrigin.NONE }} von ${de.buchradar.app.access.Access.entries.size} eingerichtet") { page = "access" } }
                         item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Protokoll"); Text("Lokal, ohne Kameraaufnahmen und ohne Zugangswerte. Vor dem Weitergeben prüfen.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -241,9 +241,9 @@ private fun NavRow(label: String, detail: String? = null, onClick: () -> Unit) {
 @Composable
 private fun SourcesSummary(context: Context) {
     var open by rememberSaveable { mutableStateOf(false) }
-    val states = SourceHealth.SOURCES.map { (id, name) -> name to SourceHealth.read(context, id) }
-    val used = states.filter { it.second.attemptAt != null }
-    val problems = used.count { it.second.failure != null }
+    val states = SourceHealth.SOURCES.map { (id, name) -> Triple(id, name, SourceHealth.read(context, id)) }
+    val used = states.filter { it.third.attemptAt != null }
+    val problems = used.count { it.third.failure != null }
     val status = de.buchradar.app.ui.LocalStatusColors.current
     val color = when { used.isEmpty() -> MaterialTheme.colorScheme.outline; problems > 0 -> MaterialTheme.colorScheme.error; else -> status.success }
     val text = when { used.isEmpty() -> "Quellen: noch keine Abfrage"; problems == 0 -> "Quellen: in Ordnung"; problems == 1 -> "Quellen: 1 Problem"; else -> "Quellen: $problems Probleme" }
@@ -254,13 +254,15 @@ private fun SourcesSummary(context: Context) {
             Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             Icon(androidx.compose.material.icons.Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.graphicsLayer { rotationZ = if (open) 180f else 0f })
         }
-        if (open) used.forEach { (name, state) -> SourceRow(name, state) }
+        if (open) used.forEach { (id, name, state) -> SourceRow(id, name, state) }
     }
 }
 
 /** Compact source status: coloured dot (green ok, red failure, grey unused), name, short text. */
 @Composable
-private fun SourceRow(name: String, state: SourceHealth.State) {
+private fun SourceRow(id: String, name: String, state: SourceHealth.State) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var paused by remember(id) { mutableStateOf(de.buchradar.app.network.SourceGuard.pausedUntil(context, id).takeIf { it > System.currentTimeMillis() }) }
     val status = de.buchradar.app.ui.LocalStatusColors.current
     val format = remember { java.text.SimpleDateFormat("dd.MM. HH:mm", java.util.Locale.GERMANY) }
     val (color, text) = when {
@@ -276,6 +278,11 @@ private fun SourceRow(name: String, state: SourceHealth.State) {
             Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (state.failure != null && state.successAt != null) Text("zuletzt erfolgreich ${format.format(java.util.Date(state.successAt))}",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            paused?.let { until ->
+                Text("pausiert bis ${format.format(java.util.Date(until))}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = { de.buchradar.app.network.SourceGuard.resume(context, id); paused = null; BooklookerRefresh.schedule(context) },
+                    modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Jetzt erneut versuchen") }
+            }
         }
     }
 }

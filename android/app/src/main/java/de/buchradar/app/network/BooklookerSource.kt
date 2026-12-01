@@ -1,5 +1,6 @@
 package de.buchradar.app.network
 
+import de.buchradar.app.domain.SourceBackoff.Kind as K
 import android.content.Context
 import de.buchradar.app.SourceHealth
 import de.buchradar.app.access.Access
@@ -28,7 +29,6 @@ class SourceStop(message: String, val pauseMillis: Long) : Exception(message)
 object BooklookerSource {
     private const val BASE = "https://api.booklooker.de/2.0/"
     private const val PREFS = "buchradar_diagnostics"
-    private const val PAUSE_KEY = "booklooker_pause_until"
     private val limiter = CallLimiter()
     private val lock = Mutex()
     @Volatile private var token: String? = null
@@ -40,12 +40,7 @@ object BooklookerSource {
 
     fun enabled(): Boolean = AccessKeys.get(Access.BOOKLOOKER).isNotBlank()
 
-    fun pausedUntil(context: Context): Long =
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(PAUSE_KEY, 0L)
-
-    private fun pause(context: Context, millis: Long) =
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putLong(PAUSE_KEY, System.currentTimeMillis() + millis).apply()
+    fun pausedUntil(context: Context): Long = SourceGuard.pausedUntil(context, "booklooker")
 
     /** Waits for the limiter; returns false when that would take longer than [maxWaitMillis]. */
     private suspend fun slot(maxWaitMillis: Long): Boolean {
@@ -71,19 +66,17 @@ object BooklookerSource {
         return answer.value
     }
 
-    private fun stop(context: Context, code: Int, failure: Booklooker.Failure?): Exception {
-        val (text, pause) = when {
-            code == 429 || failure == Booklooker.Failure.QUOTA -> "zu viele Anfragen" to 30 * 60_000L
-            code == 401 || code == 403 || failure == Booklooker.Failure.TOKEN -> "Zugang abgelehnt" to 24 * 3_600_000L
-            failure == Booklooker.Failure.BLOCKED -> "vorübergehend gesperrt" to 24 * 3_600_000L
-            code >= 500 || failure == Booklooker.Failure.SERVER -> "Störung beim Anbieter" to 60 * 60_000L
-            code !in 200..299 -> SourceHealth.kindOfHttp(code) to 60 * 60_000L
-            else -> "Antwort nicht lesbar" to 6 * 3_600_000L
+    private fun stop(context: Context, code: Int, failure: Booklooker.Failure?, detail: String? = null): Exception {
+        val (text, kind) = when {
+            code == 429 || failure == Booklooker.Failure.QUOTA -> "zu viele Anfragen" to K.RATE_LIMIT
+            code == 401 || code == 403 || failure == Booklooker.Failure.TOKEN -> "Zugang abgelehnt" to K.ACCESS
+            failure == Booklooker.Failure.BLOCKED -> "vorübergehend gesperrt" to K.ACCESS
+            code >= 500 || failure == Booklooker.Failure.SERVER -> "Störung beim Anbieter" to K.TRANSIENT
+            code !in 200..299 -> SourceHealth.kindOfHttp(code) to SourceGuard.kindOfHttp(code)
+            else -> ("Antwort nicht lesbar" + (detail?.let { " ($it)" } ?: "")) to K.FORMAT
         }
-        SourceHealth.failure(context, "booklooker", text)
-        pause(context, pause)
         token = null
-        return SourceStop("booklooker: $text", pause)
+        return SourceGuard.fail(context, "booklooker", kind, text)
     }
 
     /**
@@ -105,20 +98,19 @@ object BooklookerSource {
                 val (code, body) = call(Request.Builder().url(url).get().build())
                 val answer = parse(body)
                 if (code in 200..299 && answer.failure == null) {
-                    SourceHealth.success(context, "booklooker")
+                    SourceGuard.ok(context, "booklooker")
                     return@withLock answer
                 }
                 if (code in 200..299 && answer.failure == Booklooker.Failure.TOKEN && attempt == 0) { token = null; return@repeat }
                 if (code in 200..299 && answer.failure == Booklooker.Failure.INVALID) {
-                    SourceHealth.success(context, "booklooker")
+                    SourceGuard.ok(context, "booklooker")
                     return@withLock answer
                 }
-                throw stop(context, code, answer.failure)
+                throw stop(context, code, answer.failure, answer.code?.take(40))
             }
             throw stop(context, 200, Booklooker.Failure.TOKEN)
         } catch (error: IOException) {
-            SourceHealth.failure(context, "booklooker", SourceHealth.kind(error))
-            throw error
+            throw SourceGuard.fail(context, "booklooker", de.buchradar.app.domain.SourceBackoff.Kind.TRANSIENT, SourceHealth.kind(error))
         }
     }
 

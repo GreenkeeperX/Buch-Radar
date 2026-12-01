@@ -57,8 +57,10 @@ object Booklooker {
     fun parseOverview(body: String?): Answer<Overview> {
         val (status, value) = envelope(body) ?: return Answer(null, Failure.UNREADABLE)
         if (status != "OK") return Answer(null, failure(value), value as? String)
-        val map = value as? Map<*, *> ?: return Answer(null, Failure.UNREADABLE)
-        val total = (map["offers"] as? Number)?.toInt() ?: return Answer(null, Failure.UNREADABLE)
+        // An empty answer for one ISBN means "no offers", not a changed format.
+        if (value == null || value == "" || (value as? List<*>)?.isEmpty() == true) return Answer(Overview(0, 0, null), null)
+        val map = value as? Map<*, *> ?: return Answer(null, Failure.UNREADABLE, value.javaClass.simpleName)
+        val total = (map["offers"] as? Number)?.toInt() ?: return Answer(null, Failure.UNREADABLE, "ohne offers")
         val used = (map["conditions"] as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }
             .filter { (it["condition"] as? Number)?.toInt() != 0 }
         val usedCount = used.sumOf { (it["offers"] as? Number)?.toInt() ?: 0 }
