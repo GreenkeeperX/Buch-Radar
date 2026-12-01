@@ -72,16 +72,19 @@ object WerzahltmehrSource {
     private const val CRAWL = "https://www.werzahltmehr.de/api/pricecrawler-background"
     private const val UA = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
     private val limiter = CallLimiter(maxCalls = 40, windowMillis = 10 * 60_000L, gapMillis = 2_000L)
-    private val client by lazy { OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build() }
+    private val client by lazy { OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS).build() }
 
     fun pausedUntil(context: Context) = SourceGuard.pausedUntil(context, ID)
 
     @Volatile private var step = ""
 
-    private suspend fun call(context: Context, request: Request, client: OkHttpClient = this.client): String {
-        val wait = limiter.waitMillis(System.currentTimeMillis())
-        if (wait > 0) delay(wait)
-        limiter.record(System.currentTimeMillis())
+    /** [limited]: page loads and price requests count against the limiter; socket polls do not (they wait for the server). */
+    private suspend fun call(context: Context, request: Request, client: OkHttpClient = this.client, limited: Boolean = true): String {
+        if (limited) {
+            val wait = limiter.waitMillis(System.currentTimeMillis())
+            if (wait > 0) delay(wait)
+            limiter.record(System.currentTimeMillis())
+        }
         val (code, text, retry) = try {
             withContext(Dispatchers.IO) { client.newCall(request).execute().use { Triple(it.code, it.body?.string()?.take(2_000_000).orEmpty(), it.header("Retry-After")?.toLongOrNull()) } }
         } catch (error: IOException) {
@@ -107,7 +110,7 @@ object WerzahltmehrSource {
             override fun loadForRequest(url: okhttp3.HttpUrl) = cookies.filter { it.matches(url) }
         }
         val session = this.client.newBuilder().cookieJar(jar).build()
-        suspend fun call(context: Context, request: Request) = call(context, request, session)
+        suspend fun call(context: Context, request: Request, limited: Boolean = true) = call(context, request, session, limited)
         step = "Seite"
         val (token, server) = WerzahltmehrParse.pageConfig(call(context, get(PAGE)))
             ?: throw SourceGuard.fail(context, ID, SourceBackoff.Kind.FORMAT, "Seitenschlüssel nicht gefunden")
@@ -118,14 +121,14 @@ object WerzahltmehrSource {
         val poll = "$base&sid=$sid"
         val auth = "40" + org.json.JSONObject().put("auth_token", token).toString()
         step = "Anmeldung"
-        call(context, post(poll, auth, "text/plain;charset=UTF-8"))
+        call(context, post(poll, auth, "text/plain;charset=UTF-8"), limited = false)
         step = "Abholen"
         var sessionId: String? = null
         val out = mutableMapOf<String, List<WerzahltmehrParse.Offer>>()
         suspend fun drain(): Map<String, List<WerzahltmehrParse.Offer>> {
             val found = mutableMapOf<String, List<WerzahltmehrParse.Offer>>()
-            for (packet in WerzahltmehrParse.packets(call(context, get(poll)))) {
-                if (packet == "2") call(context, post(poll, "3", "text/plain;charset=UTF-8"))
+            for (packet in WerzahltmehrParse.packets(call(context, get(poll), limited = false))) {
+                if (packet == "2") call(context, post(poll, "3", "text/plain;charset=UTF-8"), limited = false)
                 val (name, data) = WerzahltmehrParse.event(packet) ?: continue
                 if (name == "session") sessionId = WerzahltmehrParse.sessionId(data)
                 if (name == "results") found += WerzahltmehrParse.results(data)
