@@ -807,7 +807,8 @@ class MainActivity : ComponentActivity() {
                                                 Text("Momox-Prüfung · $momoxProgress von $momoxTotal", style = MaterialTheme.typography.titleMedium)
                                                 LinearProgressIndicator(progress = { if (momoxTotal > 0) momoxProgress / momoxTotal.toFloat() else 0f }, modifier = Modifier.fillMaxWidth())
                                                 checkRun?.pausedReason?.let { Text(it, color = colorScheme.error) }
-                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                // Wraps at large fonts instead of breaking "Prüfung beenden" mid-word.
+                                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                     if (checkRun?.pausedReason != null) OutlinedButton(modifier = Modifier.heightIn(min = ActionButtonHeight), onClick = { scope.launch { catchingOperation { MomoxCheckCoordinator.resume(context) } } }) { Text("Erneut versuchen") }
                                                     TextButton(onClick = { scope.launch { catchingOperation { MomoxCheckCoordinator.cancel(context) } } }) { Text("Prüfung beenden") }
                                                 }

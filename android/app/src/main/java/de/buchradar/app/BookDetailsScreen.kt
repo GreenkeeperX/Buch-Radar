@@ -173,12 +173,6 @@ fun BookDetailsScreen(
                         }
                         if (text != null) item { Text(text, style = MaterialTheme.typography.bodyMedium) }
                     }
-                    // Bonavendi cannot be read by the app; this only opens its public comparison in the browser.
-                    item {
-                        TextButton(onClick = { linkTarget = de.buchradar.app.domain.ExternalLinks.forSource("bonavendi", "Bonavendi", book.isbn, book.title, book.author) },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                            contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Bei Bonavendi vergleichen") }
-                    }
                     bookbotRows.firstOrNull { it.isbn == book.isbn }?.let { row -> de.buchradar.app.network.Bookbot.detail(row.detail)?.let { line ->
                         item { Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     } }
@@ -190,6 +184,12 @@ fun BookDetailsScreen(
                                 else dao.setOfferMark(de.buchradar.app.data.OfferMark(book.isbn, offer.source, mark, offer.cents))
                             }
                         })
+                    }
+                    // Bonavendi cannot be read by the app (below the buyer list); this only opens its public comparison in the browser.
+                    item {
+                        TextButton(onClick = { linkTarget = de.buchradar.app.domain.ExternalLinks.forSource("bonavendi", "Bonavendi", book.isbn, book.title, book.author) },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Bei Bonavendi vergleichen") }
                     }
                 }
                 // Marketplaces: asking prices of other sellers, never a confirmed sale.

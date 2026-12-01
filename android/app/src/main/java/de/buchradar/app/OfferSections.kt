@@ -94,7 +94,7 @@ fun BuyerOfferRow(offer: BuyerOffer, bestCents: Int?, onMark: ((String?) -> Unit
         Row(Modifier.weight(1f).heightIn(min = 48.dp)
             .then(if (onOpen != null) Modifier.clickable(onClickLabel = "Bei ${offer.name} ansehen", onClick = onOpen) else Modifier)
             .semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(12.dp).clip(CircleShape).background(color))
+            // The rating shows in the amount's colour and word; only the buyer's own colour mark stays here.
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (offer.source.isNotEmpty()) Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(de.buchradar.app.ui.BuyerColors.of(offer.source)))
@@ -163,8 +163,7 @@ fun ExternalLinkDialog(name: String, url: String, copyText: String?, onDismiss: 
 fun MarketplaceLine(text: String, name: String? = null, onOpen: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .then(if (onOpen != null) Modifier.clickable(onClickLabel = "Bei ${name ?: "der Quelle"} ansehen", onClick = onOpen) else Modifier),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-        Box(Modifier.padding(top = 6.dp).size(12.dp).clip(CircleShape).background(LocalStatusColors.current.caution))
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(text, style = MaterialTheme.typography.bodyMedium)
     }
 }

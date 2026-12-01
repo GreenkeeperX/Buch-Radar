@@ -118,8 +118,12 @@ class AccessibilityAuditTest {
                 val oldCapture = File(out, "kamera-$scale.png")
                 check(!oldCapture.exists() || oldCapture.delete())
             }
-            // Leftovers of an aborted run go first, so the seeded books are fresh.
-            runBlocking { seeded.forEach { dao.deleteBook(it.id) }; seeded.forEach { dao.insert(it) } }
+            // Leftovers of an aborted run go first, so the seeded books are fresh. A paused Momox run left in the
+            // test app (it has no access) would grow the list header while the audit scrolls; end it first.
+            runBlocking {
+                MomoxCheckCoordinator.cancel(context)
+                seeded.forEach { dao.deleteBook(it.id) }; seeded.forEach { dao.insert(it) }
+            }
             for (scale in scales) {
                 shell("settings put system font_scale $scale")
                 SystemClock.sleep(1_500)
@@ -157,9 +161,10 @@ class AccessibilityAuditTest {
                     scrollTo { n -> n.text?.toString() == seeded[0].title }
                     report.put(audit("liste-buch", scale, scenario))
                     // The list may have moved while the audit ran; find the first book again from wherever it rests.
+                    // Page-wise scroll actions can jump over a book whose title sits at a page edge at 200 %,
+                    // so go to the top and then move in short steps.
                     if (node { n -> n.text?.toString() == seeded[0].title } == null)
-                        runCatching { scrollTo(forward = false) { n -> n.text?.toString() == seeded[0].title } }
-                            .onFailure { scrollTo { n -> n.text?.toString() == seeded[0].title } }
+                        stepTo { n -> n.text?.toString() == seeded[0].title }
                     click { n -> n.text?.toString() == seeded[0].title }
                     waitFor { node { n -> n.contentDescription?.toString() == "Weitere Aktionen" } }
                     report.put(audit("details", scale, scenario))
@@ -384,7 +389,61 @@ class AccessibilityAuditTest {
             largest?.performAction(if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) ?: SystemClock.sleep(250)
             SystemClock.sleep(600)
         }
-        waitFor { node(match) }
+        runCatching { waitFor { node(match) } }.onFailure { dumpScrollables(match); throw it }
+    }
+
+    /** Scrolls the largest list to its top, then down in steps of a third of its height until [match] is visible. */
+    private fun stepTo(match: (AccessibilityNodeInfo) -> Boolean) {
+        fun list(): AccessibilityNodeInfo? {
+            var largest: AccessibilityNodeInfo? = null; var area = 0
+            automation.rootInActiveWindow?.let { root -> walk(root) { n ->
+                if (n.isScrollable && n.isVisibleToUser) { val r = Rect().also { n.getBoundsInScreen(it) }; if (r.width() * r.height() > area) { largest = n; area = r.width() * r.height() } }
+            } }
+            return largest
+        }
+        repeat(20) {
+            val l = list() ?: return@repeat
+            if (l.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }) return@repeat
+            l.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD); SystemClock.sleep(500)
+        }
+        repeat(30) {
+            if (node(match) != null) return
+            val r = Rect().also { requireNotNull(list()) { "Keine Liste gefunden" }.getBoundsInScreen(it) }
+            ownRoot()
+            swipe(r.centerX(), r.bottom - r.height() / 6, r.top + r.height() / 6 + r.height() / 3)
+            SystemClock.sleep(600)
+        }
+        runCatching { waitFor { node(match) } }.onFailure { dumpScrollables(match); throw it }
+    }
+
+    /** A slow vertical drag inside the app window, slow enough that it does not fling. */
+    private fun swipe(x: Int, fromY: Int, toY: Int) {
+        val start = SystemClock.uptimeMillis()
+        fun event(action: Int, y: Int, at: Long) = android.view.MotionEvent.obtain(start, at, action, x.toFloat(), y.toFloat(), 0).apply {
+            source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+        }
+        automation.injectInputEvent(event(android.view.MotionEvent.ACTION_DOWN, fromY, start), true)
+        val steps = 20
+        for (i in 1..steps) {
+            val at = start + i * 25L
+            automation.injectInputEvent(event(android.view.MotionEvent.ACTION_MOVE, fromY + (toY - fromY) * i / steps, at), true)
+        }
+        SystemClock.sleep(150)
+        automation.injectInputEvent(event(android.view.MotionEvent.ACTION_UP, toY, SystemClock.uptimeMillis()), true)
+    }
+
+    /** Writes the scrollable containers and the hidden target (if any) to the test cache, to explain a failed scroll. */
+    private fun dumpScrollables(match: (AccessibilityNodeInfo) -> Boolean) {
+        val lines = mutableListOf<String>()
+        automation.rootInActiveWindow?.let { root ->
+            walk(root) { n ->
+                val r = Rect().also { n.getBoundsInScreen(it) }
+                if (n.isScrollable) lines += "scrollable ${n.className} $r visible=${n.isVisibleToUser} actions=${n.actionList.map { it.id }}"
+                if (match(n)) lines += "target $r visible=${n.isVisibleToUser}"
+                else if (n.text != null || n.contentDescription != null) lines += "node $r ${n.text ?: ""} | ${n.contentDescription ?: ""}"
+            }
+        }
+        File(out, "scroll-failure.txt").writeText(lines.joinToString("\n"))
     }
 
     private fun click(match: (AccessibilityNodeInfo) -> Boolean) {

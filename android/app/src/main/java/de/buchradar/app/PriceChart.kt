@@ -68,8 +68,13 @@ fun priceSeries(momoxRows: List<CheckHistory>, otherRows: List<CheckHistory>): L
  */
 @Composable
 fun PriceChart(series: List<PriceSeries>, hidden: Set<String>, onHidden: (Set<String>) -> Unit) {
-    val withData = series.filter { it.points.isNotEmpty() }
-    if (withData.flatMap { it.points }.map { it.at }.distinct().size < 2) return
+    // History is kept up to 3 years (200 changes per source); the chart shows the last year unless "Alles" is chosen.
+    if (series.flatMap { it.points }.map { it.at }.distinct().size < 2) return
+    var everything by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    val yearAgo = System.currentTimeMillis() - 365L * 86_400_000L
+    val older = series.any { s -> s.points.any { it.at < yearAgo } }
+    val withData = (if (everything || !older) series else series.map { s -> s.copy(points = PriceWindow.from(s.points, yearAgo)) })
+        .filter { it.points.isNotEmpty() }
     val palette = listOf(MaterialTheme.colorScheme.primary, LocalStatusColors.current.success, Color(0xFF7E57C2), Color(0xFFD84315),
         Color(0xFF0288D1), Color(0xFF6D4C41), LocalStatusColors.current.caution)
     val colors = withData.associate { s -> s.id to de.buchradar.app.ui.BuyerColors.of(s.id) }
@@ -109,6 +114,13 @@ fun PriceChart(series: List<PriceSeries>, hidden: Set<String>, onHidden: (Set<St
             Text("heute", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val allHidden = withData.all { it.id in hidden }
+            androidx.compose.material3.TextButton(onClick = { onHidden(if (allHidden) emptySet() else withData.map { it.id }.toSet()) },
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(if (allHidden) "Alle einblenden" else "Alle ausblenden") }
+            if (older) androidx.compose.material3.TextButton(onClick = { everything = !everything },
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(if (everything) "Nur letztes Jahr" else "Alles zeigen") }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             withData.forEach { s ->
                 val on = s.id !in hidden
                 androidx.compose.material3.FilterChip(selected = on, onClick = { onHidden(if (on) hidden + s.id else hidden - s.id) },
@@ -118,5 +130,13 @@ fun PriceChart(series: List<PriceSeries>, hidden: Set<String>, onHidden: (Set<St
         }
         best?.let { Text("Punkt: höchster Momox-Preis ${euro(it.cents)} am ${day.format(Date(it.at))}. Gestrichelt: Angebotspreise.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}
+
+/** Cuts a step series to a window: the last value before [from] continues from the window start. */
+object PriceWindow {
+    fun from(points: List<PriceSteps.Point>, from: Long): List<PriceSteps.Point> {
+        val before = points.lastOrNull { it.at < from }
+        return listOfNotNull(before?.copy(at = from)) + points.filter { it.at >= from }
     }
 }
