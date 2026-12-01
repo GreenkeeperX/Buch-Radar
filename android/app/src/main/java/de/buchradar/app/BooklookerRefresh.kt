@@ -107,8 +107,30 @@ object BooklookerRefresh {
                 priceCents = overview?.usedMinCents, offers = overview?.usedCount, source = CheckHistory.SOURCE_BOOKLOOKER))
         }
         if (due.isNotEmpty()) { dao.pruneHistory(); AppLog.add(context, "booklooker: ${due.size} Bücher abgefragt") }
-        return false
+        return runBooklookerWithoutIsbn(context, latest, deadline)
     }
+
+    /** Books without ISBN: daily title-and-author search, at most [NO_ISBN_PER_RUN] per run, stored under "book:<id>". */
+    private suspend fun runBooklookerWithoutIsbn(context: Context, latest: Map<String, Long>, deadline: Long): Boolean {
+        val dao = BuchRadarDatabase.get(context).bookDao()
+        val now = System.currentTimeMillis()
+        val due = dao.getAll().filter { it.isbn.isBlank() && it.soldAt == null && !it.title.isNullOrBlank() && !it.author.isNullOrBlank() }
+            .filter { book -> latest[Booklooker.bookKey(book.id)]?.let { now - it >= 86_400_000L } ?: true }
+        for (book in due.take(NO_ISBN_PER_RUN)) {
+            if (System.currentTimeMillis() > deadline) return true
+            val answer = try { BooklookerSource.search(context, book.title!!, book.author!!, maxWaitMillis = 60_000L) }
+                catch (stop: SourceStop) { AppLog.add(context, "${stop.message}; Pause"); return false } ?: return true
+            val hits = answer.value ?: continue
+            val matches = Booklooker.similar(book.title, book.author, hits)
+            dao.insertHistory(CheckHistory(isbn = Booklooker.bookKey(book.id), checkedAt = System.currentTimeMillis(),
+                status = if (matches.isEmpty()) "NO_OFFERS" else "OFFERS", priceCents = matches.minOfOrNull { it.priceCents },
+                offers = matches.size, source = CheckHistory.SOURCE_BOOKLOOKER))
+        }
+        if (due.isNotEmpty()) AppLog.add(context, "booklooker: ${minOf(due.size, NO_ISBN_PER_RUN)} Bücher ohne ISBN gesucht")
+        return due.size > NO_ISBN_PER_RUN
+    }
+
+    private const val NO_ISBN_PER_RUN = 10
 }
 
 class BooklookerWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {

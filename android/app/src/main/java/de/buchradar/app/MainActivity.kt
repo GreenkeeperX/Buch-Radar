@@ -871,7 +871,11 @@ class MainActivity : ComponentActivity() {
                                         onMomoxCheck = { runMomoxCheck(listOf(book)) },
                                         onMarkSold = { markSold(listOf(book.id)) },
                                         best = offersByIsbn[book.isbn]?.let { de.buchradar.app.domain.BestPrice.of(it, de.buchradar.app.domain.BookListQuery.offeredCents(book)) },
-                                        elsewhere = run {
+                                        elsewhere = if (book.isbn.isBlank()) {
+                                            // Without ISBN only marketplace matches by title and author: never certain.
+                                            booklookerByIsbn[de.buchradar.app.network.Booklooker.bookKey(book.id)]?.takeIf { (it.offers ?: 0) > 0 && System.currentTimeMillis() - it.seenAt <= 3 * 86_400_000L }
+                                                ?.let { de.buchradar.app.domain.Elsewhere.Note(de.buchradar.app.domain.Elsewhere.MAYBE_SELLABLE, null, sure = false) }
+                                        } else run {
                                             val now = System.currentTimeMillis()
                                             val momox = de.buchradar.app.domain.BookListQuery.offeredCents(book)
                                             val bought = buyersByIsbn[book.isbn].orEmpty().filter { it.status == "BUYS" && it.priceCents != null }

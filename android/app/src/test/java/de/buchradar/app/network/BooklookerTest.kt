@@ -45,7 +45,10 @@ class BooklookerTest {
         assertEquals(listOf(450, 300), Booklooker.similar("Steppenwolf", "Hermann Hesse", hits).map { it.priceCents })
         assertEquals(listOf(450, 300), Booklooker.similar("Steppenwolf", "Hesse, Hermann", hits).map { it.priceCents })
         assertEquals(emptyList<Booklooker.Hit>(), Booklooker.similar("Steppenwolf", null, hits))
-        assertTrue(Booklooker.similarDetail(Booklooker.similar("Steppenwolf", "Hesse", hits))!!.contains("ohne ISBN kann die Ausgabe abweichen"))
+        assertTrue(Booklooker.similarDetail(Booklooker.similar("Steppenwolf", "Hesse", hits))!!.contains("Ausgabe nicht sicher gleich"))
+        assertEquals("Bei booklooker 2 ähnliche Angebote 3,00\u00A0€ bis 4,50\u00A0€ (Angebotspreise; Ausgabe nicht sicher gleich).",
+            Booklooker.similarDetail(Booklooker.similar("Steppenwolf", "Hesse", hits)))
+        assertEquals("book:abc", Booklooker.bookKey("abc"))
         assertNull(Booklooker.similarDetail(emptyList()))
     }
 

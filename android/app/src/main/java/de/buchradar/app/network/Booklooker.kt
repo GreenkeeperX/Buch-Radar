@@ -110,11 +110,18 @@ object Booklooker {
         else -> "Bei booklooker ${offers(overview.usedCount)} gebraucht ab ${euro(overview.usedMinCents)} (Angebotspreise ohne Versand)."
     }
 
+    /** "N ähnliche Angebote, X–Y €" for a book without ISBN; the edition is not certainly the same. */
+    fun similarDetail(count: Int, minCents: Int, maxCents: Int? = null): String =
+        "Bei booklooker ${if (count == 1) "1 ähnliches Angebot" else "$count ähnliche Angebote"} " +
+            (if (maxCents != null && maxCents > minCents) "${euro(minCents)} bis ${euro(maxCents)}" else "ab ${euro(minCents)}") +
+            " (Angebotspreise; Ausgabe nicht sicher gleich)."
+
     /** Detail line for a book without ISBN; null when no hit matches title and author. */
     fun similarDetail(matches: List<Hit>): String? {
         if (matches.isEmpty()) return null
         val min = matches.minOf { it.priceCents }
-        return "Bei booklooker ${offers(matches.size)} mit gleichem Titel und Autor ab ${euro(min)} (Angebotspreise; ohne ISBN kann die Ausgabe abweichen)."
+        val max = matches.maxOf { it.priceCents }
+        return similarDetail(matches.size, min, max)
     }
 
     /** Whether booklooker asking prices are clearly above Momox (same thresholds as the eBay hint). */
@@ -126,6 +133,9 @@ object Booklooker {
     /** The same check from a stored lookup; older than [maxAgeMillis] counts as unknown. */
     fun clearlyAbove(checkedAt: Long, offers: Int?, minCents: Int?, momoxOfferCents: Int?, now: Long, maxAgeMillis: Long = 3 * 86_400_000L): Boolean =
         now - checkedAt <= maxAgeMillis && clearlyAbove(Overview(offers ?: 0, offers ?: 0, minCents), momoxOfferCents)
+
+    /** History key for a book without ISBN (title-and-author matches); never mixed with ISBN rows. */
+    fun bookKey(bookId: String) = "book:$bookId"
 
     /** ISBNs of unsold books whose last booklooker lookup is missing or at least [intervalMillis] old. */
     fun due(books: List<Pair<String, Long?>>, lastChecked: Map<String, Long>, now: Long, intervalMillis: Long = 86_400_000L): List<String> =

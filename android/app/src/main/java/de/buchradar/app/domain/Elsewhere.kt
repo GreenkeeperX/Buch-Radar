@@ -8,6 +8,8 @@ package de.buchradar.app.domain
 object Elsewhere {
     const val MAYBE_MORE = "Anderswo evtl. mehr"
     const val SELLABLE = "Anderswo verkäuflich"
+    /** Books without ISBN: similar marketplace offers by title and author, edition not certain. */
+    const val MAYBE_SELLABLE = "Anderswo evtl. verkäuflich"
     const val FRESH_MILLIS = 24 * 3_600_000L
     /** Another buyer must pay at least this much more than Momox. */
     const val MIN_BUYBACK_GAP_CENTS = 100

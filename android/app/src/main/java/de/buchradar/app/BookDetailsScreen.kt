@@ -67,6 +67,7 @@ fun BookDetailsScreen(
     }
     val booklookerRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER).collectAsState(initial = emptyList())
     val booklookerRow = booklookerRows.firstOrNull { book.isbn.isNotBlank() && it.isbn == book.isbn && it.status != "INVALID" }
+    val similarRow = booklookerRows.firstOrNull { book.isbn.isBlank() && it.isbn == de.buchradar.app.network.Booklooker.bookKey(book.id) }
     val offerMarks by dao.observeOfferMarks().collectAsState(initial = emptyList())
     val buyerHistory by dao.observeHistoryOf(book.isbn, de.buchradar.app.network.Buyers.sourceIds + de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER).collectAsState(initial = emptyList())
     val buyerRows by dao.observeLatestOf(de.buchradar.app.network.Buyers.sourceIds).collectAsState(initial = emptyList())
@@ -159,10 +160,14 @@ fun BookDetailsScreen(
                 val booklookerLine = booklookerRow?.let { row ->
                     de.buchradar.app.network.Booklooker.detail(de.buchradar.app.network.Booklooker.Overview(row.offers ?: 0, row.offers ?: 0, row.priceCents)) +
                         " Stand " + java.text.SimpleDateFormat("dd.MM.", java.util.Locale.GERMANY).format(java.util.Date(row.seenAt))
+                } ?: similarRow?.let { row ->
+                    if ((row.offers ?: 0) > 0 && row.priceCents != null) de.buchradar.app.network.Booklooker.similarDetail(row.offers ?: 0, row.priceCents) +
+                        " Stand " + java.text.SimpleDateFormat("dd.MM.", java.util.Locale.GERMANY).format(java.util.Date(row.seenAt))
+                    else "Bei booklooker derzeit keine Angebote mit gleichem Titel und Autor."
                 } ?: booklookerSimilar
                 val marketLines = listOfNotNull(booklookerLine, ebayHint)
                 if (book.soldAt == null && marketLines.isNotEmpty()) {
-                    item { SectionTitle("Marktplätze (Angebotspreise)") }
+                    item { SectionTitle(if (book.isbn.isBlank()) "Marktplätze (ähnliche Angebote)" else "Marktplätze (Angebotspreise)") }
                     items(marketLines) { MarketplaceLine(it) }
                 }
                 if (book.lastAttemptStatus == "ERROR") item {
