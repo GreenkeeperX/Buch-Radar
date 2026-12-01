@@ -47,6 +47,12 @@ object BooklookerRefresh {
     /** Returns true when books are left for a later run. */
     suspend fun run(context: Context): Boolean {
         AccessKeys.init(context)
+        // Early builds read Studibuch's "-1.00" (not bought) as 1 €; those rows are dropped once and fetched again.
+        val diagnostics = context.applicationContext.getSharedPreferences("buchradar_diagnostics", Context.MODE_PRIVATE)
+        if (!diagnostics.getBoolean("studibuch_sign_fix", false)) {
+            BuchRadarDatabase.get(context).bookDao().deleteSource("studibuch")
+            diagnostics.edit().putBoolean("studibuch_sign_fix", true).apply()
+        }
         var left = false
         for (buyer in Buyers.all) if (enabled(context, buyer)) left = runBuyer(context, buyer) || left
         return runBooklooker(context) || left

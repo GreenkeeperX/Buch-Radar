@@ -30,7 +30,7 @@ object BuyerParsers {
     /** Euro value as number or string ("0.04", "1,25") to cent. */
     fun cents(value: Any?): Int? = when (value) {
         is Number -> (value.toDouble() * 100).roundToInt()
-        is String -> value.replace(Regex("[^0-9,.]"), "").replace(',', '.').toDoubleOrNull()?.let { (it * 100).roundToInt() }
+        is String -> value.replace(Regex("[^0-9,.-]"), "").replace(',', '.').toDoubleOrNull()?.let { (it * 100).roundToInt() }
         else -> null
     }
 

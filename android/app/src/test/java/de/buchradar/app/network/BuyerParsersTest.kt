@@ -16,6 +16,8 @@ class BuyerParsersTest {
         assertEquals(Rebuy.Status.NOT_BUYING, BuyerParsers.studibuch("""{"status":"ok","ean":"$sample","BP":"0.00"}""", sample)!!.status)
         assertEquals(Rebuy.Status.NOT_BUYING, BuyerParsers.studibuch("""{"status":"ok","ean":"$sample","BP":"1.00","blocked":true}""", sample)!!.status)
         assertEquals(Rebuy.Status.UNKNOWN, BuyerParsers.studibuch("""{"status":"notfound"}""", sample)!!.status)
+        // Studibuch marks books it does not buy with BP "-1.00".
+        assertEquals(Rebuy.Status.NOT_BUYING, BuyerParsers.studibuch("""{"status":"ok","ean":"$sample","BP":"-1.00","stock":0}""", sample)!!.status)
         assertEquals(Rebuy.Status.UNKNOWN, BuyerParsers.studibuch("""{"status":"ok","ean":"$second","BP":"2.00"}""", sample)!!.status)
         assertNull(BuyerParsers.studibuch("<html>", sample))
         assertEquals(1_000, BuyerParsers.studibuchMinCents("""{"settings":{"shipping_label_min_value":{"value":10,"type":"number"}}}"""))
