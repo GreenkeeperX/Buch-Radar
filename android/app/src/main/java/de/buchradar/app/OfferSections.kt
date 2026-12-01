@@ -2,6 +2,7 @@ package de.buchradar.app
 
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -71,7 +72,7 @@ fun OfferSummary(offers: List<BuyerOffer>) {
  * greyed out, unusual prices amber with "bitte prüfen"; [onMark] (IGNORE / CONFIRM / null = reset) opens a quiet menu.
  */
 @Composable
-fun BuyerOfferRow(offer: BuyerOffer, bestCents: Int?, onMark: ((String?) -> Unit)? = null) {
+fun BuyerOfferRow(offer: BuyerOffer, bestCents: Int?, onMark: ((String?) -> Unit)? = null, onOpen: (() -> Unit)? = null) {
     val ignored = offer.check == OfferCheck.Status.IGNORED
     val unusual = offer.check == OfferCheck.Status.UNUSUAL
     val level = if (offer.unknown || offer.at == null || ignored || unusual || offer.stale) null else OfferRating.rate(offer.cents, bestCents)
@@ -90,7 +91,9 @@ fun BuyerOfferRow(offer: BuyerOffer, bestCents: Int?, onMark: ((String?) -> Unit
     }
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.weight(1f).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.weight(1f).heightIn(min = 48.dp)
+            .then(if (onOpen != null) Modifier.clickable(onClickLabel = "Bei ${offer.name} ansehen", onClick = onOpen) else Modifier)
+            .semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(12.dp).clip(CircleShape).background(color))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -131,10 +134,36 @@ fun MinimumLine(minCents: Int, totalCents: Int?) {
     Text(text, style = MaterialTheme.typography.bodyMedium)
 }
 
+/** "Seite von X im Browser öffnen? Du verlässt dafür die App." – copies the ISBN first where the page cannot take it. */
+@Composable
+fun ExternalLinkDialog(link: de.buchradar.app.domain.ExternalLinks.Link, isbn: String?, onDismiss: () -> Unit) {
+    ExternalLinkDialog(link.name, link.url, isbn?.takeIf { link.copyIsbn }, onDismiss)
+}
+
+/** [copyText]: one or more ISBNs (one per line) put on the clipboard before the page opens. */
+@Composable
+fun ExternalLinkDialog(name: String, url: String, copyText: String?, onDismiss: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Seite von $name öffnen?") }, text = {
+        Text("Du verlässt dafür die App." + if (copyText != null) " Die ISBN liegt dann in der Zwischenablage, auf der Seite einfach einfügen." else "")
+    }, confirmButton = {
+        TextButton(onClick = {
+            if (copyText != null) {
+                val clip = context.getSystemService(android.content.ClipboardManager::class.java)
+                clip?.setPrimaryClip(android.content.ClipData.newPlainText("ISBN", copyText))
+            }
+            runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+            onDismiss()
+        }) { Text("Öffnen") }
+    }, dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } })
+}
+
 /** Marketplace asking prices (booklooker, eBay): neutral text, clearly marked as uncertain. */
 @Composable
-fun MarketplaceLine(text: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+fun MarketplaceLine(text: String, name: String? = null, onOpen: (() -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .then(if (onOpen != null) Modifier.clickable(onClickLabel = "Bei ${name ?: "der Quelle"} ansehen", onClick = onOpen) else Modifier),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
         Box(Modifier.padding(top = 6.dp).size(12.dp).clip(CircleShape).background(LocalStatusColors.current.caution))
         Text(text, style = MaterialTheme.typography.bodyMedium)
     }

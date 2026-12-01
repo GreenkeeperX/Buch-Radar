@@ -991,7 +991,7 @@ class MainActivity : ComponentActivity() {
                                     groups.forEach { group ->
                                         item(key = "group:${group.key}") { BuyerGroupHeader(group.label, group.items.size, group.sumCents,
                                             if (group.key.startsWith("__")) null else plan.totals.firstOrNull { it.buyer == group.key }?.minCents,
-                                            source = group.key.takeIf { !it.startsWith("__") }) }
+                                            source = group.key.takeIf { !it.startsWith("__") }, isbns = group.items.mapNotNull { it.isbn.takeIf(String::isNotBlank) }) }
                                         items(group.items, key = { "book:${it.id}" }) { book ->
                                             card(book, plan.assignments[book.id]?.takeIf { it.buyer != "momox" }?.let { (planLabels[it.buyer] ?: it.buyer) to it.cents })
                                         }

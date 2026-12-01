@@ -127,7 +127,9 @@ object KleinanzeigenSource : BuyerSource {
         suspend fun page(query: String): List<Kleinanzeigen.Ad>? = http.call(context, client,
             Request.Builder().url("https://www.kleinanzeigen.de/s-buecher-zeitschriften/${slug(query)}/k0c76").header("User-Agent", UA).build())
             ?.let { Kleinanzeigen.parse(it, now) }
-        var ads = isbn?.let { page(it) }?.let { Kleinanzeigen.usable(it, null, null) }.orEmpty()
+        // A bare ISBN in the search path is read as an ad number and redirected; ads rarely carry the ISBN anyway,
+        // so the ISBN search runs only for books without title (prefixed, which keeps it a search).
+        var ads = if (title.isNullOrBlank()) isbn?.let { page("isbn $it") }?.let { Kleinanzeigen.usable(it, null, null) }.orEmpty() else emptyList()
         if (ads.isEmpty() && !title.isNullOrBlank()) ads = page(listOfNotNull(title, author?.substringBefore(',')).joinToString(" "))
             ?.let { Kleinanzeigen.usable(it, title, author) }.orEmpty()
         SourceGuard.ok(context, id)

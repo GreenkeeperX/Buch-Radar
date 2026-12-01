@@ -301,6 +301,12 @@ private fun SourceRow(id: String, name: String, state: SourceHealth.State, oldes
             }
             paused?.let { until ->
                 Text("pausiert bis ${format.format(java.util.Date(until))}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // A block (captcha, IP lock) can be cleared by hand in the browser; the app takes nothing over from there.
+                de.buchradar.app.domain.ExternalLinks.home(id)?.let { url ->
+                    var ask by remember { mutableStateOf(false) }
+                    TextButton(onClick = { ask = true }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Seite im Browser öffnen") }
+                    if (ask) ExternalLinkDialog(name, url, null) { ask = false }
+                }
                 TextButton(onClick = { de.buchradar.app.network.SourceGuard.resume(context, id); paused = null; BooklookerRefresh.schedule(context, now = true) },
                     modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Jetzt erneut versuchen") }
             }

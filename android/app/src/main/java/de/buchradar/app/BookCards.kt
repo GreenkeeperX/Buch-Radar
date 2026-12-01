@@ -376,7 +376,10 @@ internal fun ElsewhereNote(note: de.buchradar.app.domain.Elsewhere.Note, modifie
 
 /** Section head of "Nach Ankäufer": buyer, number of books, sum, and whether the buyer's minimum value is reached. */
 @Composable
-internal fun BuyerGroupHeader(label: String, count: Int, sumCents: Int, minCents: Int?, source: String? = null) {
+internal fun BuyerGroupHeader(label: String, count: Int, sumCents: Int, minCents: Int?, source: String? = null, isbns: List<String> = emptyList()) {
+    var open by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val bulk = source?.let { de.buchradar.app.domain.ExternalLinks.bulkPage(it) }
     val status = de.buchradar.app.ui.LocalStatusColors.current
     Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp).semantics(mergeDescendants = true) { heading() }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -386,6 +389,15 @@ internal fun BuyerGroupHeader(label: String, count: Int, sumCents: Int, minCents
         Text((if (sumCents > 0) "Plan: " else "") + (if (count == 1) "1 Buch" else "$count Bücher") + if (sumCents > 0) " · ${formatEuro(sumCents.toLong())}" else "",
             style = MaterialTheme.typography.bodyLarge)
         minCents?.let { min -> MinimumLine(min, sumCents) }
+        // Several ISBNs: open the page that takes a list (the list is on the clipboard), else only copy them.
+        if (isbns.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (bulk != null) TextButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Alle ${isbns.size} bei ${if (source!!.startsWith("wzm-")) "Werzahltmehr" else label} öffnen") }
+            TextButton(onClick = {
+                context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("ISBN", isbns.joinToString("\n")))
+                android.widget.Toast.makeText(context, "${isbns.size} ISBNs kopiert", android.widget.Toast.LENGTH_SHORT).show()
+            }, modifier = Modifier.heightIn(min = 48.dp)) { Text("ISBNs kopieren") }
+        }
+        if (open && bulk != null) ExternalLinkDialog(label, bulk, isbns.joinToString("\n")) { open = false }
         HorizontalDivider(Modifier.padding(top = 6.dp))
     }
 }

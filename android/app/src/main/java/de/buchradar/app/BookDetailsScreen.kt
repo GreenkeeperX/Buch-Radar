@@ -87,12 +87,14 @@ fun BookDetailsScreen(
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(false) }
     var showAllHistory by remember(book.id) { mutableStateOf(false) }
+    var linkTarget by remember { mutableStateOf<de.buchradar.app.domain.ExternalLinks.Link?>(null) }
     // Shown sources of chart and history; only a view, the best offer above never depends on it.
     var hiddenSources by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(setOf<String>()) }
     var message by remember { mutableStateOf<String?>(null) }
     val scheme = MaterialTheme.colorScheme
     val status = LocalStatusColors.current
     BackHandler(onBack = onClose)
+    linkTarget?.let { ExternalLinkDialog(it, book.isbn.ifBlank { null }) { linkTarget = null } }
     Box(Modifier.fillMaxSize().background(scheme.surface)) {
         Scaffold(modifier = Modifier.fillMaxSize().safeDrawingPadding(), topBar = {
             TopAppBar(title = { Text("Buchdetails") }, navigationIcon = {
@@ -173,17 +175,16 @@ fun BookDetailsScreen(
                     }
                     // Bonavendi cannot be read by the app; this only opens its public comparison in the browser.
                     item {
-                        val ctx = LocalContext.current
-                        TextButton(onClick = {
-                            runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
-                                android.net.Uri.parse("https://www.bonavendi.de/verkaufen/?q=${book.isbn}"))) }
-                        }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Bei Bonavendi vergleichen") }
+                        TextButton(onClick = { linkTarget = de.buchradar.app.domain.ExternalLinks.forSource("bonavendi", "Bonavendi", book.isbn, book.title, book.author) },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Bei Bonavendi vergleichen") }
                     }
                     bookbotRows.firstOrNull { it.isbn == book.isbn }?.let { row -> de.buchradar.app.network.Bookbot.detail(row.detail)?.let { line ->
                         item { Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     } }
                     items(offers, key = { "offer_" + it.name }) { offer ->
-                        BuyerOfferRow(offer, bestCents, onMark = { mark ->
+                        BuyerOfferRow(offer, bestCents, onOpen = de.buchradar.app.domain.ExternalLinks.forSource(offer.source, offer.name.substringBefore(" (über"), book.isbn.ifBlank { null }, book.title, book.author)
+                            ?.let { link -> { linkTarget = link } }, onMark = { mark ->
                             scope.launch {
                                 if (mark == null) dao.clearOfferMark(book.isbn, offer.source)
                                 else dao.setOfferMark(de.buchradar.app.data.OfferMark(book.isbn, offer.source, mark, offer.cents))
@@ -205,10 +206,15 @@ fun BookDetailsScreen(
                         ?: "Bei Kleinanzeigen derzeit keine passenden Anzeigen."
                 }
                 val buonoLine = buonoRows.firstOrNull { it.isbn == book.isbn && book.isbn.isNotBlank() }?.let { de.buchradar.app.network.Buono.detail(it.detail) }
-                val marketLines = listOfNotNull(booklookerLine, kleinanzeigenLine, buonoLine, ebayHint)
+                val marketLines = listOfNotNull(booklookerLine?.let { "booklooker" to it }, kleinanzeigenLine?.let { "kleinanzeigen" to it },
+                    buonoLine?.let { "buono" to it }, ebayHint?.let { "ebay" to it })
                 if (book.soldAt == null && marketLines.isNotEmpty()) {
                     item { SectionTitle(if (book.isbn.isBlank()) "Marktplätze (ähnliche Angebote)" else "Marktplätze (Angebotspreise)") }
-                    items(marketLines) { MarketplaceLine(it) }
+                    items(marketLines) { (source, line) ->
+                        val name = when (source) { "booklooker" -> "booklooker"; "kleinanzeigen" -> "Kleinanzeigen"; "buono" -> "BUONO"; else -> "eBay" }
+                        val link = de.buchradar.app.domain.ExternalLinks.forSource(source, name, book.isbn.ifBlank { null }, book.title, book.author)
+                        MarketplaceLine(line, name, link?.let { l -> { linkTarget = l } })
+                    }
                 }
                 if (book.lastAttemptStatus == "ERROR") item {
                     InfoBanner("Letzte Prüfung fehlgeschlagen" + (book.lastError?.let { ": $it" } ?: "") + ". Das ältere Ergebnis bleibt erhalten.")
