@@ -81,14 +81,18 @@ object Booklooker {
             "", null -> emptyList<Any>()
             // A text instead of a list (e.g. a note that nothing was found, or JSON in a string): no hits for this
             // book, never a reason to stop the whole source; the shape is kept for Diagnose.
-            is String -> (runCatching { mapAdapter.fromJson("{\"v\":$value}")?.get("v") as? List<*> }.getOrNull())
-                ?: return Answer(emptyList(), null, "Text: " + value.take(120))
+            // booklooker sends the hits as JSON inside a text, e.g. {"Book":[{"Author":…,"Title":…}]}.
+            is String -> when (val inner = runCatching { moshi.adapter(Any::class.java).fromJson(value) }.getOrNull()) {
+                is List<*> -> inner
+                is Map<*, *> -> inner.values.firstOrNull { it is List<*> } as? List<*> ?: emptyList<Any>()
+                else -> return Answer(emptyList(), null, "Text: " + value.take(120))
+            }
             else -> return Answer(emptyList(), null, value.javaClass.simpleName)
         }
         val hits = rows.mapNotNull { row ->
             val fields = (row as? Map<*, *>)?.entries?.associate { (k, v) -> k.toString().lowercase(Locale.ROOT) to v } ?: return@mapNotNull null
             val title = (fields["title"] as? String)?.takeIf(String::isNotBlank) ?: return@mapNotNull null
-            val price = cents(fields["price"]) ?: return@mapNotNull null
+            val price = (fields["price"] ?: fields["priceeur"] ?: fields["preis"] ?: fields["pricegross"] ?: fields["totalprice"]).let(::cents) ?: return@mapNotNull null
             Hit(title.trim(), (fields["author"] as? String)?.trim()?.takeIf(String::isNotEmpty), price)
         }
         return Answer(hits, null)
