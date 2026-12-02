@@ -70,3 +70,6 @@ data class OfferMark(val isbn: String, val source: String, val mark: String, val
 
 /** Query result: oldest last-seen time of a source over unsold books. */
 data class SourceAge(val source: String, val oldest: Long, val books: Int)
+
+/** Row of [BookDao.sourceProgress] and [BookDao.observeEverAsked]. */
+data class SourceCount(val source: String, val books: Int)

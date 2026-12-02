@@ -113,6 +113,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.foundation.selection.triStateToggleable
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -159,9 +161,19 @@ import de.buchradar.app.ui.InfoBanner
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    /** Buyer section a "Paket lohnt sich" notification asked for ("" = list by buyer without a section). */
+    private val openBuyer = androidx.compose.runtime.mutableStateOf<String?>(null)
+    private var bookListStateHolder: androidx.compose.foundation.lazy.LazyListState? = null
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra(PackageNotifier.EXTRA_BUYER)?.let { openBuyer.value = it }
+    }
+
     @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) intent?.getStringExtra(PackageNotifier.EXTRA_BUYER)?.let { openBuyer.value = it }
         de.buchradar.app.access.AccessKeys.init(applicationContext)
         BooklookerRefresh.schedule(applicationContext)
         setContent {
@@ -188,6 +200,15 @@ class MainActivity : ComponentActivity() {
                 val database = remember(context) { BuchRadarDatabase.get(context) }
                 val dao = remember(database) { database.bookDao() }
                 LaunchedEffect(Unit) { catchingOperation { MomoxCheckCoordinator.resumeIfAccessArrived(context) } }
+                // Once: titles and authors stored before text cleaning (NFC, no control characters).
+                LaunchedEffect(Unit) {
+                    val prefs = context.getSharedPreferences("buchradar_diagnostics", android.content.Context.MODE_PRIVATE)
+                    if (!prefs.getBoolean("text_clean_v1", false)) catchingOperation {
+                        val fixed = de.buchradar.app.data.BuchRadarDatabase.get(context).bookDao().cleanStoredText()
+                        if (fixed > 0) AppLog.add(context, "Titel bereinigt: $fixed")
+                        prefs.edit().putBoolean("text_clean_v1", true).apply()
+                    }
+                }
                 val books by dao.observeAll().collectAsState(initial = emptyList())
                 val soldBooks by dao.observeSold().collectAsState(initial = emptyList())
                 val pendingIsbns by dao.observePendingIsbns().collectAsState(initial = emptyList())
@@ -212,6 +233,7 @@ class MainActivity : ComponentActivity() {
                     offerMarks.groupBy { it.isbn }
                 }
                 val bookListState = rememberLazyListState()
+                bookListStateHolder = bookListState
                 var filterMenuOpen by remember { mutableStateOf(false) }
                 // While typing (field focused and keyboard shown), the navigation steps aside so the bottom
                 // search sits right above the keyboard; it returns as soon as the keyboard closes.
@@ -223,6 +245,21 @@ class MainActivity : ComponentActivity() {
                 val keyboard = LocalSoftwareKeyboardController.current
 
                 val search = session.search
+                // From a "Paket lohnt sich" notification: list by buyer, scrolled to that buyer's section.
+                val requestedBuyer = openBuyer.value
+                LaunchedEffect(requestedBuyer) {
+                    val buyer = requestedBuyer ?: return@LaunchedEffect
+                    session.settingsOpen.value = false; session.detailsBook.value = null
+                    search.showSold.value = false; search.sortMode.value = BookListQuery.SORT_BUYER
+                    openBuyer.value = null
+                    if (buyer.isNotEmpty()) repeat(60) {
+                        val state = bookListStateHolder ?: return@repeat
+                        state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "group:$buyer" }?.let { state.scrollToItem(it.index); return@LaunchedEffect }
+                        val last = state.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+                        if (last != null) state.scrollToItem(last)
+                        kotlinx.coroutines.delay(50)
+                    }
+                }
                 var searchInput by search.input
                 val inputAction = remember(searchInput) { BookInputFormat.classify(searchInput) }
                 val hasSearchInput = searchInput.isNotEmpty()
@@ -419,7 +456,8 @@ class MainActivity : ComponentActivity() {
                 val visibleBooks = remember(books, soldBooks, showSoldBooks, statusFilter, sortMode, searchInput) {
                     // Status chips exist only for active books; a filter chosen there must not hide sold books.
                     BookListQuery.apply(if (showSoldBooks) soldBooks else books, searchInput,
-                        if (showSoldBooks) BookListQuery.FILTER_ALL else statusFilter, sortMode, showSoldBooks)
+                        if (showSoldBooks) BookListQuery.FILTER_ALL else statusFilter,
+                        if (showSoldBooks && sortMode == BookListQuery.SORT_BUYER) BookListQuery.SORT_RECENT else sortMode, showSoldBooks)
                 }
                 val totals = remember(books, soldBooks, showSoldBooks) { BookListQuery.totals(if (showSoldBooks) soldBooks else books) }
                 val visibleIds = visibleBooks.map { it.id }.toSet()
@@ -429,7 +467,7 @@ class MainActivity : ComponentActivity() {
                 BackHandler(enabled = !scannerOpen && (shelfResults != null || coverCandidates.isNotEmpty())) { closeShelfReview(); closeCandidates() }
 
                 if (settingsOpen) {
-                    SettingsScreen(themeMode, { themeMode = it }, { settingsOpen = false })
+                    SettingsScreen(themeMode, { themeMode = it }, { settingsOpen = false; session.settingsAtSources.value = false }, session.settingsAtSources.value)
                     return@BuchRadarTheme
                 }
                 if (saleOpen) {
@@ -825,6 +863,8 @@ class MainActivity : ComponentActivity() {
                                             )
                                         }
                                     }
+                                    if (!showSoldBooks && !selectionMode && eligible.isNotEmpty()) NotYetAsked(
+                                        eligible.mapNotNull { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it.isbn) }.distinct().size) { session.settingsAtSources.value = true; settingsOpen = true }
                                     // Filter and sorting as two choice buttons on one line (wrapping only at large fonts);
                                     // the chips took two rows and made the header restless.
                                     if (!selectionMode && (if (showSoldBooks) soldBooks else books).isNotEmpty()) FlowRow(
@@ -847,16 +887,19 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             }
                                         }
+                                        // Sold books have no buyer to group by; the sort stays on the right as in "Bücher".
+                                        val shownSort = if (showSoldBooks && sortMode == BookListQuery.SORT_BUYER) BookListQuery.SORT_RECENT else sortMode
+                                        if (showSoldBooks) androidx.compose.foundation.layout.Spacer(Modifier.size(0.dp))
                                         Box {
                                             TextButton(onClick = { sortMenuOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                                                 Icon(painterResource(R.drawable.ic_sort), contentDescription = null, modifier = Modifier.size(18.dp).padding(end = 2.dp))
-                                                Text(BookListQuery.sortLabel(sortMode), maxLines = 1)
+                                                Text(BookListQuery.sortLabel(shownSort), maxLines = 1)
                                                 Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
                                             }
                                             DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
-                                                BookListQuery.sorts.forEach { (key, label) ->
+                                                BookListQuery.sorts.filter { !showSoldBooks || it.first != BookListQuery.SORT_BUYER }.forEach { (key, label) ->
                                                     DropdownMenuItem(text = { Text(label) }, onClick = { sortMode = key; sortMenuOpen = false },
-                                                        trailingIcon = if (key == sortMode) { { Icon(Icons.Filled.Check, contentDescription = "Ausgewählt") } } else null)
+                                                        trailingIcon = if (key == shownSort) { { Icon(Icons.Filled.Check, contentDescription = "Ausgewählt") } } else null)
                                                 }
                                             }
                                         }
@@ -897,8 +940,7 @@ class MainActivity : ComponentActivity() {
                                     val checked = de.buchradar.app.domain.OfferCheck.statuses(
                                         listOf(de.buchradar.app.domain.OfferCheck.Offer("momox", momox)) + bought.map { de.buchradar.app.domain.OfferCheck.Offer(it.source, it.priceCents) },
                                         marks.filter { it.mark == de.buchradar.app.data.OfferMark.IGNORE }.map { it.source }.toSet(),
-                                        marks.filter { it.mark == de.buchradar.app.data.OfferMark.CONFIRM }.associate { it.source to it.priceCents },
-                                        booklookerByIsbn[book.isbn]?.takeIf { (it.offers ?: 0) > 0 }?.priceCents)
+                                        marks.filter { it.mark == de.buchradar.app.data.OfferMark.CONFIRM }.associate { it.source to it.priceCents })
                                     val momoxFresh = book.lastCheckedAt != null && System.currentTimeMillis() - book.lastCheckedAt <= freshLimit
                                     val candidates = listOfNotNull(momox?.takeIf { momoxFresh }?.let { de.buchradar.app.domain.BuyerGroups.Best("momox", "Momox", it) }) +
                                         bought.filter { checked[it.source] == de.buchradar.app.domain.OfferCheck.Status.OK }
@@ -906,31 +948,11 @@ class MainActivity : ComponentActivity() {
                                     return candidates.maxByOrNull { it.cents }
                                 }
                                 // Sales plan over all active books (not only the visible ones).
-                                val planLabels = mutableMapOf("momox" to "Momox")
-                                val plan = run {
-                                    val offers = books.filter { it.soldAt == null && it.isbn.isNotBlank() }.associate { book ->
-                                        val freshLimit = de.buchradar.app.domain.Staleness.limitMillis(BooklookerRefresh.intervalMillis(context))
-                                        val momox = de.buchradar.app.domain.BookListQuery.offeredCents(book)?.takeIf { book.lastCheckedAt != null && System.currentTimeMillis() - book.lastCheckedAt <= freshLimit }
-                                        val bought = buyersByIsbn[book.isbn].orEmpty().filter { it.status == "BUYS" && it.priceCents != null && System.currentTimeMillis() - it.seenAt <= freshLimit }
-                                        val marks = marksByIsbn[book.isbn].orEmpty()
-                                        val checked = de.buchradar.app.domain.OfferCheck.statuses(
-                                            listOf(de.buchradar.app.domain.OfferCheck.Offer("momox", momox)) + bought.map { de.buchradar.app.domain.OfferCheck.Offer(it.source, it.priceCents) },
-                                            marks.filter { it.mark == de.buchradar.app.data.OfferMark.IGNORE }.map { it.source }.toSet(),
-                                            marks.filter { it.mark == de.buchradar.app.data.OfferMark.CONFIRM }.associate { it.source to it.priceCents },
-                                            booklookerByIsbn[book.isbn]?.takeIf { (it.offers ?: 0) > 0 }?.priceCents)
-                                        val map = mutableMapOf<String, Int>()
-                                        if (momox != null && checked["momox"] == de.buchradar.app.domain.OfferCheck.Status.OK) map["momox"] = momox
-                                        bought.filter { checked[it.source] == de.buchradar.app.domain.OfferCheck.Status.OK }.forEach {
-                                            map[it.source] = it.priceCents!!; planLabels[it.source] = it.buyer ?: de.buchradar.app.network.Buyers.label(it.source)
-                                        }
-                                        book.id to map
-                                    }.filterValues { it.isNotEmpty() }
-                                    val read = offers.values.flatMap { it.keys }.distinct().mapNotNull { src -> BooklookerRefresh.minCents(context, src)?.let { src to it } }.toMap()
-                                    val minimums = offers.values.flatMap { it.keys }.distinct().mapNotNull { src -> de.buchradar.app.domain.SalesPlan.minimumOf(src, read)?.let { src to it } }.toMap()
-                                    val shipping = offers.values.flatMap { it.keys }.distinct().filter { it !in read }
-                                        .mapNotNull { src -> de.buchradar.app.domain.SalesPlan.shippingOf(src)?.let { src to it } }.toMap()
-                                    de.buchradar.app.domain.SalesPlan.plan(offers, minimums.filterKeys { it !in shipping }, shipping)
-                                }
+                                val built = de.buchradar.app.domain.PlanBuilder.build(books, buyerRows, offerMarks,
+                                    de.buchradar.app.domain.Staleness.limitMillis(BooklookerRefresh.intervalMillis(context)), System.currentTimeMillis(),
+                                    { BooklookerRefresh.minCents(context, it) }, de.buchradar.app.network.Buyers::label)
+                                val plan = built.plan
+                                val planLabels = built.labels
                                 de.buchradar.app.domain.SalesPlan.current = plan
                                 de.buchradar.app.domain.SalesPlan.labels = planLabels
                                 @Composable
@@ -968,8 +990,7 @@ class MainActivity : ComponentActivity() {
                                             val checked = de.buchradar.app.domain.OfferCheck.statuses(
                                                 listOf(de.buchradar.app.domain.OfferCheck.Offer("momox", momox)) + bought.map { de.buchradar.app.domain.OfferCheck.Offer(it.source, it.priceCents) },
                                                 marks.filter { it.mark == de.buchradar.app.data.OfferMark.IGNORE }.map { it.source }.toSet(),
-                                                marks.filter { it.mark == de.buchradar.app.data.OfferMark.CONFIRM }.associate { it.source to it.priceCents },
-                                                booklookerByIsbn[book.isbn]?.takeIf { (it.offers ?: 0) > 0 }?.priceCents)
+                                                marks.filter { it.mark == de.buchradar.app.data.OfferMark.CONFIRM }.associate { it.source to it.priceCents })
                                             val planned = plan.assignments[book.id]?.buyer
                                             de.buchradar.app.domain.Elsewhere.note(momox, book.lastCheckedAt,
                                                 bought.filter { checked[it.source] == de.buchradar.app.domain.OfferCheck.Status.OK && (planned == null || it.source == planned) }
@@ -995,7 +1016,21 @@ class MainActivity : ComponentActivity() {
                                         item(key = "group:${group.key}") { BuyerGroupHeader(group.label, group.items.size, group.sumCents,
                                             if (group.key.startsWith("__")) null else plan.totals.firstOrNull { it.buyer == group.key }?.minCents,
                                             shippingCents = plan.totals.firstOrNull { it.buyer == group.key }?.shippingCents ?: 0,
-                                            source = group.key.takeIf { !it.startsWith("__") }, isbns = group.items.mapNotNull { it.isbn.takeIf(String::isNotBlank) }) }
+                                            source = group.key.takeIf { !it.startsWith("__") }, isbns = group.items.mapNotNull { it.isbn.takeIf(String::isNotBlank) })
+                                            // While selecting: one box per buyer section (all / some / none of its titles).
+                                            if (selectionMode) {
+                                                val ids = group.items.map { it.id }.toSet()
+                                                val chosen = ids.count { it in selectedIsbns }
+                                                val state = when (chosen) { 0 -> androidx.compose.ui.state.ToggleableState.Off; ids.size -> androidx.compose.ui.state.ToggleableState.On
+                                                    else -> androidx.compose.ui.state.ToggleableState.Indeterminate }
+                                                val toggle = { selectedIsbns = if (chosen == ids.size) selectedIsbns - ids else selectedIsbns + ids }
+                                                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).triStateToggleable(state = state, role = Role.Checkbox, onClick = toggle),
+                                                    verticalAlignment = Alignment.CenterVertically) {
+                                                    TriStateCheckbox(state = state, onClick = null)
+                                                    Text("Alle (${ids.size}) auswählen", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyLarge)
+                                                }
+                                            }
+                                        }
                                         items(group.items, key = { "book:${it.id}" }) { book ->
                                             card(book, plan.assignments[book.id]?.takeIf { it.buyer != "momox" }?.let { (planLabels[it.buyer] ?: it.buyer) to it.cents })
                                         }

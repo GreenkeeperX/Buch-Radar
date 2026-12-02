@@ -31,7 +31,7 @@ interface BookDao {
     @Transaction
     suspend fun insert(book: BookEntity): Long {
         if (book.isbn.isNotBlank() && findByIsbn(book.isbn) != null) return -1
-        return insertRaw(book)
+        return insertRaw(book.copy(title = de.buchradar.app.domain.BookText.clean(book.title), author = de.buchradar.app.domain.BookText.clean(book.author)))
     }
 
     @Query("SELECT * FROM books WHERE id = :id")
@@ -60,7 +60,11 @@ interface BookDao {
      * scan finishing in between cannot leave two rows with one ISBN.
      */
     @Transaction
-    suspend fun updateBook(id: String, newIsbn: String, title: String?, author: String?): Int {
+    suspend fun updateBook(id: String, newIsbn: String, title: String?, author: String?): Int =
+        updateBookClean(id, newIsbn, de.buchradar.app.domain.BookText.clean(title), de.buchradar.app.domain.BookText.clean(author))
+
+    @Transaction
+    suspend fun updateBookClean(id: String, newIsbn: String, title: String?, author: String?): Int {
         val original = findById(id) ?: return 0
         if (newIsbn.isNotBlank() && newIsbn != original.isbn && findByIsbn(newIsbn)?.let { it.id != id } == true) return ISBN_TAKEN
         if (original.isbn != newIsbn && pendingFor(original.isbn) != null) {
@@ -158,7 +162,7 @@ interface BookDao {
     suspend fun setCheckError(isbn: String, message: String?)
 
     @Query("UPDATE books SET title = :title, author = :author, publicationYear = :year, coverUrl = :cover, metadataSource = :source WHERE isbn = :isbn")
-    suspend fun updateMetadata(isbn: String, title: String?, author: String?, year: Int?, cover: String?, source: String?)
+    suspend fun updateMetadataRaw(isbn: String, title: String?, author: String?, year: Int?, cover: String?, source: String?)
 
     @Query("""UPDATE books SET title = COALESCE(NULLIF(title, ''), :title),
         author = COALESCE(NULLIF(author, ''), :author),
@@ -166,7 +170,20 @@ interface BookDao {
         coverUrl = COALESCE(NULLIF(coverUrl, ''), :cover),
         metadataSource = COALESCE(metadataSource, :source)
         WHERE id = :id AND isbn = :expectedIsbn""")
-    suspend fun fillMissingMetadata(id: String, expectedIsbn: String, title: String?, author: String?, year: Int?, cover: String?, source: String?): Int
+    suspend fun fillMissingMetadataRaw(id: String, expectedIsbn: String, title: String?, author: String?, year: Int?, cover: String?, source: String?): Int
+
+    suspend fun fillMissingMetadata(id: String, expectedIsbn: String, title: String?, author: String?, year: Int?, cover: String?, source: String?): Int =
+        fillMissingMetadataRaw(id, expectedIsbn, de.buchradar.app.domain.BookText.clean(title), de.buchradar.app.domain.BookText.clean(author), year, cover, source)
+
+    @Query("UPDATE books SET title = :title, author = :author WHERE id = :id")
+    suspend fun setText(id: String, title: String?, author: String?)
+
+    /** One-time repair of rows stored before [de.buchradar.app.domain.BookText] existed; returns the number fixed. */
+    @Transaction
+    suspend fun cleanStoredText(): Int = getIncludingSold().count { book ->
+        val title = de.buchradar.app.domain.BookText.clean(book.title); val author = de.buchradar.app.domain.BookText.clean(book.author)
+        (title != book.title || author != book.author).also { changed -> if (changed) setText(book.id, title, author) }
+    }
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun enqueue(check: PendingCheck): Long
@@ -217,6 +234,12 @@ interface BookDao {
     fun observeLatest(source: String): Flow<List<CheckHistory>>
     @Query("SELECT * FROM check_history WHERE source = :source AND id IN (SELECT MAX(id) FROM check_history WHERE source = :source GROUP BY isbn)")
     suspend fun latest(source: String): List<CheckHistory>
+    /** Books per source with a result since [since] (progress of the current cycle across all sources). */
+    @Query("SELECT source, COUNT(DISTINCT isbn) AS books FROM check_history WHERE COALESCE(confirmedAt, checkedAt) >= :since AND status != 'ERROR' GROUP BY source")
+    suspend fun sourceProgress(since: Long): List<SourceCount>
+    /** Books per source with any answer ever (never-asked books are what is still missing after a big import). */
+    @Query("SELECT source, COUNT(DISTINCT isbn) AS books FROM check_history WHERE status != 'ERROR' AND isbn IN (SELECT isbn FROM books WHERE soldAt IS NULL AND isbn != '') GROUP BY source")
+    fun observeEverAsked(): Flow<List<SourceCount>>
     @Query("SELECT * FROM offer_marks")
     fun observeOfferMarks(): Flow<List<OfferMark>>
     @Query("SELECT * FROM offer_marks")
@@ -231,6 +254,8 @@ interface BookDao {
     /** Newest row per buyer and ISBN of every further cash buyer (all sources except Momox and marketplaces). */
     @Query("SELECT * FROM check_history WHERE source NOT IN ('momox', 'booklooker', 'ebay', 'werzahltmehr', 'kleinanzeigen', 'buono', 'bookbot') AND id IN (SELECT MAX(id) FROM check_history WHERE source NOT IN ('momox', 'booklooker', 'ebay', 'werzahltmehr', 'kleinanzeigen', 'buono', 'bookbot') GROUP BY source, isbn)")
     fun observeLatestBuyers(): Flow<List<CheckHistory>>
+    @Query("SELECT * FROM check_history WHERE source NOT IN ('momox', 'booklooker', 'ebay', 'werzahltmehr', 'kleinanzeigen', 'buono', 'bookbot') AND id IN (SELECT MAX(id) FROM check_history WHERE source NOT IN ('momox', 'booklooker', 'ebay', 'werzahltmehr', 'kleinanzeigen', 'buono', 'bookbot') GROUP BY source, isbn)")
+    suspend fun latestBuyers(): List<CheckHistory>
     /** Per source the oldest "last seen" over unsold books (how stale the rotation is). */
     @Query("""SELECT source, MIN(COALESCE(confirmedAt, checkedAt)) AS oldest, COUNT(*) AS books FROM check_history
         WHERE id IN (SELECT MAX(id) FROM check_history GROUP BY source, isbn)
@@ -246,6 +271,9 @@ interface BookDao {
     fun observeLatestOf(sources: List<String>): Flow<List<CheckHistory>>
     @Query("DELETE FROM check_history WHERE source = :source")
     suspend fun deleteSource(source: String)
+
+    @Query("DELETE FROM check_history WHERE isbn IN (:isbns)")
+    suspend fun deleteHistoryFor(isbns: List<String>)
     /** Per ISBN and source at most [HISTORY_PER_SOURCE] changes and nothing older than three years. */
     @Query("""DELETE FROM check_history WHERE checkedAt < :cutoff OR id IN (SELECT h.id FROM check_history h WHERE
         (SELECT COUNT(*) FROM check_history n WHERE n.isbn = h.isbn AND n.source = h.source AND

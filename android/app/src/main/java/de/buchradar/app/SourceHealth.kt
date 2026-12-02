@@ -19,7 +19,8 @@ object SourceHealth {
         is HttpException -> kindOfHttp(error.code())
         is SocketTimeoutException -> "Zeitüberschreitung"
         is UnknownHostException -> "keine Verbindung"
-        is IOException -> "keine Verbindung"
+        // Reset or broken connection: the network was there, the answer did not arrive (often only once).
+        is IOException -> "Verbindung abgebrochen"
         else -> error.message?.take(120) ?: error.javaClass.simpleName
     }
 

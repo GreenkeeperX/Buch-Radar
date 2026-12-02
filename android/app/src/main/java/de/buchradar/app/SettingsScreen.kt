@@ -20,6 +20,8 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -41,7 +43,7 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit) {
+fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit, startAtSources: Boolean = false) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("buchradar_settings", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
@@ -91,7 +93,17 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                 Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
             }
         }) }) { padding ->
-            LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+            // Each page starts at its top (the diagnosis page used to open where the settings list had been scrolled).
+            val listState = remember(page) { androidx.compose.foundation.lazy.LazyListState() }
+            // Opened from "Weitere Quellen": jump to the sources section once it is composed.
+            if (startAtSources && page == "settings") LaunchedEffect(Unit) {
+                repeat(40) {
+                    listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "sources" }?.let { listState.scrollToItem(it.index); return@LaunchedEffect }
+                    val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@LaunchedEffect
+                    listState.scrollToItem(last); kotlinx.coroutines.delay(16)
+                }
+            }
+            LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp), state = listState, verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
                 item { message?.let { de.buchradar.app.ui.InfoBanner(it, onDismiss = { message = null }) } }
                 when(page) {
                     "settings" -> {
@@ -121,6 +133,10 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                         if (notifications) {
                             item { ChoiceMenu(if(threshold == 0) "Ohne Mindestwert" else "Ab ${threshold / 100} €", listOf("0" to "Ohne Mindestwert", "1000" to "Ab 10 €", "1500" to "Ab 15 €")) { threshold = it.toInt(); prefs.edit().putBoolean("notify_threshold", threshold > 0).putInt("notify_threshold_cents", threshold).apply() } }
                             item { Text("10 €: Mindestankaufswert. Die Momox-Bücherseite nennt 15 € für Abholung. Maßgeblich sind die Bedingungen beim Verkauf. Klappt die Prüfung wiederholt nicht, meldet die App das einmal, unabhängig vom Mindestwert.", style = MaterialTheme.typography.bodyMedium) }
+                            item {
+                                var packages by remember { mutableStateOf(prefs.getBoolean("notify_packages", true)) }
+                                SwitchRow("Wenn ein Ankäufer-Paket lohnt", packages) { packages = it; prefs.edit().putBoolean("notify_packages", it).apply() }
+                            }
                             if (!automatic) item { Text("Für automatische Meldungen auch die regelmäßige Prüfung einschalten.") }
                             if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) item { Text("Android blockiert Benachrichtigungen für diese App.", color = MaterialTheme.colorScheme.error) }
                         }
@@ -137,7 +153,7 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                             }
                             NavRow("Weitere Ankäufer vergleichen", detail, detailColor = color) { page = "buyers" }
                         }
-                        item { HorizontalDivider(); SourcesSummary(context) }
+                        item(key = "sources") { HorizontalDivider(); SourcesSummary(context, startOpen = startAtSources) }
                         item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Datensicherung") }
                         item { Text("Die Sicherung enthält deine Bücher und den Verkaufsstatus. Angebote werden nach dem Import neu geprüft.") }
                         item { OutlinedButton(onClick = { export.launch("buecher-radar.json") }, modifier = Modifier.fillMaxWidth().heightIn(min = ActionButtonHeight)) { Text("Bücherliste sichern") } }
@@ -145,7 +161,7 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                         item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Technik und Hilfe") }
                         item { NavRow("Diagnose und Protokoll") { log = AppLog.read(context); page = "log" } }
                         item { NavRow("Datenschutz und Datenquellen") { page = "privacy" } }
-                        item { Text("Bücher-Radar ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", Modifier.padding(top = 8.dp, bottom = 24.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        item { Text("Bücher-Radar ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})" + (if (BuildConfig.DEBUG && BuildConfig.GIT_HASH.isNotEmpty()) " · ${BuildConfig.GIT_HASH}" else ""), Modifier.padding(top = 8.dp, bottom = 24.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                     "buyers" -> {
                         item { Text("Diese Ankäufer fragt die App höchstens einmal täglich mit den ISBNs deiner unverkauften Bücher ab. Sie bieten keine offizielle Schnittstelle; bei einer Sperre pausiert die App die Quelle von selbst.", style = MaterialTheme.typography.bodyMedium) }
@@ -238,7 +254,7 @@ private fun ChoiceMenu(label: String, choices: List<Pair<String, String>>, onCha
 @Composable
 private fun NavRow(label: String, detail: String? = null, detailColor: androidx.compose.ui.graphics.Color? = null, onClick: () -> Unit) {
     // Aligned with section titles and body text (no extra ListItem inset).
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onClick).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
             Text(label, style = MaterialTheme.typography.bodyLarge)
             detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = detailColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
@@ -250,13 +266,21 @@ private fun NavRow(label: String, detail: String? = null, detailColor: androidx.
 
 /** "Quellen: in Ordnung" / "Quellen: 1 Problem" with a dot; opens to one row per source in use. */
 @Composable
-private fun SourcesSummary(context: Context) {
-    var open by rememberSaveable { mutableStateOf(false) }
+private fun SourcesSummary(context: Context, startOpen: Boolean = false) {
+    var open by rememberSaveable { mutableStateOf(startOpen) }
     val states = SourceHealth.SOURCES.map { (id, name) -> Triple(id, name, SourceHealth.read(context, id)) }
     var ages by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var current by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    var total by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     LaunchedEffect(open) {
-        if (open) ages = catchingOperation { BuchRadarDatabase.get(context).bookDao().oldestPerSource() }.getOrDefault(emptyList())
+        if (!open) return@LaunchedEffect
+        val dao = BuchRadarDatabase.get(context).bookDao()
+        ages = catchingOperation { dao.oldestPerSource() }.getOrDefault(emptyList())
             .groupBy { if (it.source.startsWith("wzm-")) "werzahltmehr" else it.source }.mapValues { (_, v) -> v.minOf { it.oldest } }
+        // How many books each source has answered within the check interval ("fertig" or "40 von 159 aktuell").
+        total = catchingOperation { dao.getAll().filter { it.soldAt == null }.mapNotNull { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it.isbn) }.distinct().size }.getOrDefault(0)
+        current = catchingOperation { dao.sourceProgress(System.currentTimeMillis() - BooklookerRefresh.intervalMillis(context)) }.getOrDefault(emptyList())
+            .groupBy { if (it.source.startsWith("wzm-")) "werzahltmehr" else it.source }.mapValues { (_, r) -> minOf(total, r.maxOf { it.books }) }
     }
     val used = states.filter { it.third.attemptAt != null }
     val problems = used.count { it.third.failure != null }
@@ -264,54 +288,75 @@ private fun SourcesSummary(context: Context) {
     val color = when { used.isEmpty() -> MaterialTheme.colorScheme.outline; problems > 0 -> MaterialTheme.colorScheme.error; else -> status.success }
     val text = when { used.isEmpty() -> "Quellen: noch keine Abfrage"; problems == 0 -> "Quellen: in Ordnung"; problems == 1 -> "Quellen: 1 Problem"; else -> "Quellen: $problems Probleme" }
     Column {
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClickLabel = if (open) "Zuklappen" else "Aufklappen") { open = !open },
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClickLabel = if (open) "Zuklappen" else "Aufklappen") { open = !open }
+            .semantics(mergeDescendants = true) {},
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(14.dp).clip(androidx.compose.foundation.shape.CircleShape).background(color))
             Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             Icon(androidx.compose.material.icons.Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.graphicsLayer { rotationZ = if (open) 180f else 0f })
         }
-        if (open) used.forEach { (id, name, state) -> SourceRow(id, name, state, ages[id]) }
+        if (open) used.forEachIndexed { index, (id, name, state) ->
+            // A thin line between sources keeps each source's actions visibly with it.
+            if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            SourceRow(id, name, state, ages[id], current[id]?.takeIf { total > 0 }?.let { n -> if (n >= total) "fertig" else "$n von $total aktuell" })
+        }
     }
 }
 
 /** Compact source status: coloured dot (green ok, red failure, grey unused), name, short text. */
 @Composable
-private fun SourceRow(id: String, name: String, state: SourceHealth.State, oldest: Long? = null) {
+private fun SourceRow(id: String, name: String, state: SourceHealth.State, oldest: Long? = null, progress: String? = null) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var paused by remember(id) { mutableStateOf(de.buchradar.app.network.SourceGuard.pausedUntil(context, id).takeIf { it > System.currentTimeMillis() }) }
     val status = de.buchradar.app.ui.LocalStatusColors.current
     val format = remember { java.text.SimpleDateFormat("dd.MM. HH:mm", java.util.Locale.GERMANY) }
-    val (color, text) = when {
+    // Two calm lines: name (in the source's own colour) with a short status, then small grey details.
+    val (color, short) = when {
         state.attemptAt == null -> MaterialTheme.colorScheme.outline to "nicht genutzt"
-        state.failure == null -> status.success to "in Ordnung · ${format.format(java.util.Date(state.attemptAt))}"
-        else -> MaterialTheme.colorScheme.error to "${state.failure} · ${format.format(java.util.Date(state.attemptAt))}"
+        paused != null -> MaterialTheme.colorScheme.error to "pausiert bis ${format.format(java.util.Date(paused!!))}"
+        state.failure == null -> status.success to "in Ordnung"
+        else -> MaterialTheme.colorScheme.error to "Problem"
     }
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.size(12.dp).clip(androidx.compose.foundation.shape.CircleShape).background(color))
-        Column(Modifier.weight(1f)) {
-            Text(name, style = MaterialTheme.typography.bodyLarge)
-            Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (state.failure != null && state.successAt != null) Text("zuletzt erfolgreich ${format.format(java.util.Date(state.successAt))}",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            oldest?.let { at ->
-                val days = ((System.currentTimeMillis() - at) / 86_400_000L).toInt()
-                Text("ältester Stand: " + when (days) { 0 -> "heute"; 1 -> "vor 1 Tag"; else -> "vor $days Tagen" },
-                    style = MaterialTheme.typography.bodyMedium, color = if (days > 3) de.buchradar.app.ui.LocalStatusColors.current.caution else MaterialTheme.colorScheme.onSurfaceVariant)
+    val days = oldest?.let { ((System.currentTimeMillis() - it) / 86_400_000L).toInt() }
+    val details = listOfNotNull(
+        progress,
+        days?.let { "ältester Stand " + when (it) { 0 -> "heute"; 1 -> "vor 1 Tag"; else -> "vor $it Tagen" } },
+        state.attemptAt?.let { "zuletzt " + format.format(java.util.Date(it)) })
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    color = de.buchradar.app.ui.BuyerColors.of(id))
+                Text(short, style = MaterialTheme.typography.bodyMedium, color = color)
             }
-            paused?.let { until ->
-                Text("pausiert bis ${format.format(java.util.Date(until))}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                // A block (captcha, IP lock) can be cleared by hand in the browser; the app takes nothing over from there.
-                de.buchradar.app.domain.ExternalLinks.home(id)?.let { url ->
-                    var ask by remember { mutableStateOf(false) }
-                    TextButton(onClick = { ask = true }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Seite im Browser öffnen") }
-                    if (ask) ExternalLinkDialog(name, url, null) { ask = false }
+            if (details.isNotEmpty()) Text(details.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
+                color = if ((days ?: 0) > 3) de.buchradar.app.ui.LocalStatusColors.current.caution else MaterialTheme.colorScheme.onSurfaceVariant)
+            state.failure?.let { Text(it + (state.successAt?.let { at -> " · zuletzt erfolgreich ${format.format(java.util.Date(at))}" } ?: ""),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            paused?.let { _ ->
+                // Compact, side by side right under this source: small visible height, 48 dp touch targets.
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    // A block (captcha, IP lock) can be cleared by hand in the browser; the app takes nothing over from there.
+                    de.buchradar.app.domain.ExternalLinks.home(id)?.let { url ->
+                        var ask by remember { mutableStateOf(false) }
+                        CompactAction("Seite im Browser öffnen") { ask = true }
+                        if (ask) ExternalLinkDialog(name, url, null) { ask = false }
+                    }
+                    CompactAction("Jetzt erneut versuchen") {
+                        de.buchradar.app.network.SourceGuard.resume(context, id); paused = null; BooklookerRefresh.schedule(context, now = true)
+                    }
                 }
-                TextButton(onClick = { de.buchradar.app.network.SourceGuard.resume(context, id); paused = null; BooklookerRefresh.schedule(context, now = true) },
-                    modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Jetzt erneut versuchen") }
             }
         }
     }
+}
+
+/** Text action with a small visible height; the touch area stays 48 dp through the minimum interactive size. */
+@Composable
+private fun CompactAction(label: String, onClick: () -> Unit) {
+    Text(label, Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onClick).minimumInteractiveComponentSize()
+        .padding(vertical = 2.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
 }
 
 /** One log line: time small above the message, problems in the error colour. */

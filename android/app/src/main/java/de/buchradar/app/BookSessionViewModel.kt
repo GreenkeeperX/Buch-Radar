@@ -35,6 +35,8 @@ class BookSessionViewModel(application: Application) : AndroidViewModel(applicat
     val deletingBook = mutableStateOf<BookEntity?>(null)
     val pendingUndo = mutableStateOf<PendingUndo?>(null)
     val settingsOpen = mutableStateOf(false)
+    /** Settings opened from "Weitere Quellen": start at the sources section. */
+    val settingsAtSources = mutableStateOf(false)
     val saleOpen = mutableStateOf(false)
     /** Ids chosen on the sale screen; kept here rather than in the saved state, which large lists would overflow. */
     val saleDraft = mutableStateOf<List<String>?>(null)

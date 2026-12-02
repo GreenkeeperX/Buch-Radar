@@ -95,22 +95,26 @@ data class StatusColors(
     val onSuccessContainer: Color,
     val neutralContainer: Color,
     val onNeutralContainer: Color,
-    /** Amber for "okay" or uncertain values (same gold as the best-price mark). */
-    val caution: Color
+    /** Amber for "okay" (same gold as the best-price mark). */
+    val caution: Color,
+    /** Violet for uncertain values: marketplace asking prices, offers to check (same tone as Kai's other tools). */
+    val uncertain: Color
 )
 
 private val LightStatus = StatusColors(
     success = Color(0xFF1B6D2F), onSuccess = Color.White,
     successContainer = Color(0xFFC8F0C9), onSuccessContainer = Color(0xFF002107),
     neutralContainer = Color(0xFFE3EAE7), onNeutralContainer = Color(0xFF3F4946),
-    caution = Color(0xFF8A6200)
+    caution = Color(0xFF8A6200),
+    uncertain = Color(0xFF6B3FB3)
 )
 
 private val DarkStatus = StatusColors(
     success = Color(0xFF8EDA92), onSuccess = Color(0xFF00390F),
     successContainer = Color(0xFF0F5320), onSuccessContainer = Color(0xFFC8F0C9),
     neutralContainer = Color(0xFF2F3635), onNeutralContainer = Color(0xFFBEC9C5),
-    caution = Color(0xFFF2C14E)
+    caution = Color(0xFFF2C14E),
+    uncertain = Color(0xFFC3ABFF)
 )
 
 val LocalStatusColors = staticCompositionLocalOf { LightStatus }

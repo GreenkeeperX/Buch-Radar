@@ -106,7 +106,10 @@ class AccessibilityAuditTest {
         val dao = BuchRadarDatabase.get(context).bookDao()
         val report = JSONArray()
         val scales = listOf("1.0", "1.3", "2.0")
-        val screens = setOf("liste", "suche-ime", "suche-ime-aktionen", "liste-buch", "details", "verkaufen", "einstellungen", "kamera")
+        val screens = setOf("liste", "suche-ime", "suche-ime-aktionen", "liste-buch", "details", "details-ankaeufer", "verkaufen",
+            "nach-ankaeufer-auswahl", "einstellungen", "quellen", "kamera")
+        val settings = context.getSharedPreferences("buchradar_settings", android.content.Context.MODE_PRIVATE)
+        val settingsBefore = settings.all.toMap()
         val shelfStore = AtomicShelfReviewStore(File(context.noBackupFilesDir, "shelf-review.json"))
         val shelfBefore = runBlocking { shelfStore.read() }
         val addShelfFixture = shelfBefore.groups.isEmpty()
@@ -123,7 +126,20 @@ class AccessibilityAuditTest {
             runBlocking {
                 MomoxCheckCoordinator.cancel(context)
                 seeded.forEach { dao.deleteBook(it.id) }; seeded.forEach { dao.insert(it) }
+                // Offers, marketplaces, an estimate and history for book 1, so the folded lists and the chart have content.
+                dao.deleteHistoryFor(seeded.map { it.isbn })
+                val now = System.currentTimeMillis(); val isbn = seeded[0].isbn
+                dao.insertHistory(de.buchradar.app.data.CheckHistory(isbn = isbn, checkedAt = now - 10 * 86_400_000L, status = "AVAILABLE", priceCents = 300))
+                dao.insertHistory(de.buchradar.app.data.CheckHistory(isbn = isbn, checkedAt = now, status = "AVAILABLE", priceCents = 350))
+                dao.insertHistory(de.buchradar.app.data.CheckHistory(isbn = isbn, checkedAt = now, status = "BUYS", priceCents = 500, source = "rebuy", buyer = "rebuy"))
+                dao.insertHistory(de.buchradar.app.data.CheckHistory(isbn = isbn, checkedAt = now, status = "NOT_BUYING", priceCents = null, source = "studibuch", buyer = "Studibuch"))
+                dao.insertHistory(de.buchradar.app.data.CheckHistory(isbn = isbn, checkedAt = now, status = "OFFERS", priceCents = 900, offers = 4, source = "booklooker"))
+                dao.insertHistory(de.buchradar.app.data.CheckHistory(isbn = isbn, checkedAt = now, status = "WANTS", priceCents = 300, source = "bookbot", detail = "1|300|600"))
             }
+            settings.edit().putBoolean("other_buyers", true).putBoolean("buyer_studibuch", true).putBoolean("offers_open", false).apply()
+            // One healthy and one paused source, so the sources section shows its actions.
+            de.buchradar.app.network.SourceGuard.ok(context, "rebuy")
+            de.buchradar.app.network.SourceGuard.fail(context, "buchlando", de.buchradar.app.domain.SourceBackoff.Kind.TRANSIENT, "Zeitüberschreitung")
             for (scale in scales) {
                 shell("settings put system font_scale $scale")
                 SystemClock.sleep(1_500)
@@ -168,6 +184,14 @@ class AccessibilityAuditTest {
                     click { n -> n.text?.toString() == seeded[0].title }
                     waitFor { node { n -> n.contentDescription?.toString() == "Weitere Aktionen" } }
                     report.put(audit("details", scale, scenario))
+                    // The folded buyer list, opened.
+                    stepTo { n -> n.text?.toString()?.startsWith("Alle Ankäufer:") == true }
+                    click { n -> n.text?.toString()?.startsWith("Alle Ankäufer:") == true }
+                    scrollTo { n -> n.text?.toString() == "Studibuch" }
+                    report.put(audit("details-ankaeufer", scale, scenario))
+                    // Fold it again (the state is remembered for all books).
+                    stepTo { n -> n.text?.toString()?.startsWith("Alle Ankäufer:") == true }
+                    click { n -> n.text?.toString()?.startsWith("Alle Ankäufer:") == true }
                     pressBack()
                     waitFor { node { n -> n.contentDescription?.toString() == "Einstellungen öffnen" } }
                     // The sale screen, reached from the overview's "Verkaufen" (seeded book 1 has an offer).
@@ -179,9 +203,34 @@ class AccessibilityAuditTest {
                     report.put(audit("verkaufen", scale, scenario))
                     pressBack()
                     waitFor { node { n -> n.contentDescription?.toString() == "Einstellungen öffnen" } }
+                    // "Nach Ankäufer" while selecting: each section offers "Alle (N) auswählen".
+                    stepTo { n -> n.text?.toString() == "Neueste" }
+                    click { n -> n.text?.toString() == "Neueste" }
+                    waitFor { node { n -> n.text?.toString() == "Nach Ankäufer" } }
+                    click { n -> n.text?.toString() == "Nach Ankäufer" }
+                    // Wait until the menu has closed and the list is the active window again.
+                    waitFor { node { n -> n.contentDescription?.toString() == "Einstellungen öffnen" } }
+                    SystemClock.sleep(500)
+                    stepTo { n -> n.text?.toString() == seeded[0].title }
+                    requireNotNull(node { n -> n.text?.toString() == seeded[0].title }).let { var t: AccessibilityNodeInfo = it
+                        while (!t.isLongClickable) t = t.parent ?: break; t.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) }
+                    stepTo { n -> n.text?.toString()?.startsWith("Alle (") == true }
+                    report.put(audit("nach-ankaeufer-auswahl", scale, scenario))
+                    pressBack()
+                    stepTo { n -> n.text?.toString() == "Nach Ankäufer" }
+                    click { n -> n.text?.toString() == "Nach Ankäufer" }
+                    waitFor { node { n -> n.text?.toString() == "Neueste" } }
+                    click { n -> n.text?.toString() == "Neueste" }
+                    waitFor { node { n -> n.contentDescription?.toString() == "Einstellungen öffnen" } }
+                    SystemClock.sleep(500)
                     click { n -> n.contentDescription?.toString() == "Einstellungen öffnen" }
                     waitFor { node { n -> n.text?.toString() == "Einstellungen" } }
                     report.put(audit("einstellungen", scale, scenario))
+                    // The sources section, opened, down to the paused source with its two actions.
+                    stepTo { n -> n.text?.toString()?.startsWith("Quellen:") == true }
+                    click { n -> n.text?.toString()?.startsWith("Quellen:") == true }
+                    stepTo { n -> n.text?.toString() == "Jetzt erneut versuchen" }
+                    report.put(audit("quellen", scale, scenario))
 
                     // Use exactly the production layout. No CameraX, OCR or lookup is attached to its controls.
                     var panel: Rect? = null
@@ -210,7 +259,11 @@ class AccessibilityAuditTest {
             check(measured.size == screens.size * scales.size && measured.toSet() == scales.flatMap { scale -> screens.map { it to scale } }.toSet())
         } finally {
             restoreFontScale()
-            runBlocking { seeded.forEach { dao.deleteBook(it.id) }; if (addShelfFixture) shelfStore.write(shelfBefore) }
+            runBlocking { seeded.forEach { dao.deleteBook(it.id) }; dao.deleteHistoryFor(seeded.map { it.isbn }); if (addShelfFixture) shelfStore.write(shelfBefore) }
+            settings.edit().clear().apply { settingsBefore.forEach { (k, v) -> when (v) {
+                is Boolean -> putBoolean(k, v); is Int -> putInt(k, v); is Long -> putLong(k, v); is String -> putString(k, v)
+                is Float -> putFloat(k, v); is Set<*> -> putStringSet(k, v.filterIsInstance<String>().toSet()) } } }.apply()
+            de.buchradar.app.network.SourceGuard.ok(context, "buchlando")
             File(out, "report.json").writeText(report.toString(2))
         }
     }
@@ -341,7 +394,9 @@ class AccessibilityAuditTest {
             val ancestor: AccessibilityNodeInfo = current
             if (ancestor.isScrollable) {
                 val list = Rect().also { ancestor.getBoundsInScreen(it) }
-                return kotlin.math.abs(bounds.bottom - list.bottom) <= 1 || kotlin.math.abs(bounds.top - list.top) <= 1
+                // Rows also show in the list's content padding (beyond its reported bounds): a row reaching past
+                // either end of the list, or ending at it, is cut by scrolling.
+                return bounds.bottom >= list.bottom - 1 || bounds.top <= list.top + 1
             }
             current = current.parent
         }

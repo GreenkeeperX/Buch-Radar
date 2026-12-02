@@ -48,20 +48,30 @@ private fun levelColor(level: OfferRating.Level?): Color {
 
 /** Summary card: best confirmed buy-back price and who pays it. */
 @Composable
-fun OfferSummary(offers: List<BuyerOffer>) {
+fun OfferSummary(offers: List<BuyerOffer>, onOpen: ((BuyerOffer) -> Unit)? = null) {
     val best = offers.filter { (it.cents ?: 0) > 0 && it.check == OfferCheck.Status.OK && !it.stale }.maxByOrNull { it.cents!! }
     val status = LocalStatusColors.current
+    val open = best?.let { b -> onOpen?.let { { it(b) } } }
     Surface(color = if (best != null) status.successContainer else status.neutralContainer, shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (best == null) {
-                Text("Derzeit kauft kein Anbieter dieses Buch an.", style = MaterialTheme.typography.titleMedium, color = status.onNeutralContainer)
-            } else {
-                Text("Bestes Angebot", style = MaterialTheme.typography.labelLarge, color = status.onSuccessContainer)
-                Text("${euro(best.cents!!)} bei ${best.name}", style = MaterialTheme.typography.headlineSmall, color = status.onSuccessContainer)
-                Text("Bestätigter Ankaufspreis" + (best.at?.let { ", Stand ${stand(it)}" } ?: ""), style = MaterialTheme.typography.bodyMedium,
-                    color = status.onSuccessContainer)
-                best.minCents?.let { Text("Mindestwert bei ${best.name}: ${euro(it)}", style = MaterialTheme.typography.bodyMedium, color = status.onSuccessContainer) }
+        modifier = Modifier.fillMaxWidth().then(if (open != null) Modifier.pressable("Bei ${best.name} ansehen, öffnet Browser", open) else Modifier)) {
+        Row(verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (best == null) {
+                    Text("Derzeit kauft kein Anbieter dieses Buch an.", style = MaterialTheme.typography.titleMedium, color = status.onNeutralContainer)
+                } else {
+                    Text("Bestes Angebot", style = MaterialTheme.typography.labelLarge, color = status.onSuccessContainer)
+                    Text("${euro(best.cents!!)} bei ${best.name}", style = MaterialTheme.typography.headlineSmall, color = status.onSuccessContainer)
+                    Text("Bestätigter Ankaufspreis" + (best.at?.let { ", Stand ${stand(it)}" } ?: ""), style = MaterialTheme.typography.bodyMedium,
+                        color = status.onSuccessContainer)
+                    best.minCents?.let { Text("Mindestwert bei ${best.name}: ${euro(it)}", style = MaterialTheme.typography.bodyMedium, color = status.onSuccessContainer) }
+                }
+            }
+            if (open != null) Box(Modifier.padding(top = 4.dp)) {
+                var menu by remember { mutableStateOf(false) }
+                IconButton(onClick = { menu = true }) { Icon(androidx.compose.material.icons.Icons.Filled.MoreVert, contentDescription = "Optionen für ${best.name}", tint = status.onSuccessContainer) }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Bei ${best.name.substringBefore(" (über")} ansehen") }, onClick = { menu = false; open() })
+                }
             }
         }
     }
@@ -76,9 +86,9 @@ fun BuyerOfferRow(offer: BuyerOffer, bestCents: Int?, onMark: ((String?) -> Unit
     val ignored = offer.check == OfferCheck.Status.IGNORED
     val unusual = offer.check == OfferCheck.Status.UNUSUAL
     val level = if (offer.unknown || offer.at == null || ignored || unusual || offer.stale) null else OfferRating.rate(offer.cents, bestCents)
-    val color = when { ignored || offer.stale -> MaterialTheme.colorScheme.outline; unusual -> LocalStatusColors.current.caution; else -> levelColor(level) }
+    val color = when { ignored || offer.stale -> MaterialTheme.colorScheme.outline; unusual -> LocalStatusColors.current.uncertain; else -> levelColor(level) }
     val amount = when {
-        offer.at == null -> "nicht geprüft"
+        offer.at == null -> "noch nicht abgefragt"
         offer.unknown -> "kennt die ISBN nicht"
         offer.cents == null || offer.cents <= 0 -> "kauft nicht"
         else -> euro(offer.cents)
@@ -92,7 +102,7 @@ fun BuyerOfferRow(offer: BuyerOffer, bestCents: Int?, onMark: ((String?) -> Unit
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.weight(1f).heightIn(min = 48.dp)
-            .then(if (onOpen != null) Modifier.clickable(onClickLabel = "Bei ${offer.name} ansehen", onClick = onOpen) else Modifier)
+            .then(if (onOpen != null) Modifier.pressable("Bei ${offer.name} ansehen, öffnet Browser", onOpen) else Modifier)
             .semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             // The rating shows in the amount's colour and word; only the buyer's own colour mark stays here.
             Column(Modifier.weight(1f)) {
@@ -108,11 +118,13 @@ fun BuyerOfferRow(offer: BuyerOffer, bestCents: Int?, onMark: ((String?) -> Unit
                 if (ratingWord.isNotEmpty()) Text(ratingWord, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        if (onMark != null) Box {
+        if (onMark != null || onOpen != null) Box {
             IconButton(onClick = { menu = true }) { Icon(androidx.compose.material.icons.Icons.Filled.MoreVert, contentDescription = "Optionen für ${offer.name}") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                if (unusual) DropdownMenuItem(text = { Text("Preis stimmt, berücksichtigen") }, onClick = { menu = false; onMark(de.buchradar.app.data.OfferMark.CONFIRM) })
-                if (ignored) DropdownMenuItem(text = { Text("Wieder berücksichtigen") }, onClick = { menu = false; onMark(null) })
+                // Tapping the row opens the page directly; the menu names it, so it can be found without guessing.
+                if (onOpen != null) DropdownMenuItem(text = { Text("Bei ${offer.name.substringBefore(" (über")} ansehen") }, onClick = { menu = false; onOpen() })
+                if (onMark != null) if (unusual) DropdownMenuItem(text = { Text("Preis stimmt, berücksichtigen") }, onClick = { menu = false; onMark(de.buchradar.app.data.OfferMark.CONFIRM) })
+                if (onMark != null) if (ignored) DropdownMenuItem(text = { Text("Wieder berücksichtigen") }, onClick = { menu = false; onMark(null) })
                 else DropdownMenuItem(text = { Text("Für dieses Buch ignorieren") }, onClick = { menu = false; onMark(de.buchradar.app.data.OfferMark.IGNORE) })
             }
         }
@@ -158,12 +170,41 @@ fun ExternalLinkDialog(name: String, url: String, copyText: String?, onDismiss: 
     }, dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } })
 }
 
-/** Marketplace asking prices (booklooker, eBay): neutral text, clearly marked as uncertain. */
+/** Marketplace asking prices (booklooker, eBay): neutral text, amounts in violet because they are only uncertain asking prices. */
 @Composable
-fun MarketplaceLine(text: String, name: String? = null, onOpen: (() -> Unit)? = null) {
+fun MarketplaceLine(text: String, name: String? = null, onOpen: (() -> Unit)? = null, source: String? = null) {
+    val styled = uncertainAmounts(text)
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        .then(if (onOpen != null) Modifier.clickable(onClickLabel = "Bei ${name ?: "der Quelle"} ansehen", onClick = onOpen) else Modifier),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, style = MaterialTheme.typography.bodyMedium)
+        .then(if (onOpen != null) Modifier.pressable("Bei ${name ?: "der Quelle"} ansehen, öffnet Browser", onOpen) else Modifier),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        source?.let { Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(de.buchradar.app.ui.BuyerColors.of(it))) }
+        Text(styled, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        if (onOpen != null) Box {
+            var menu by remember { mutableStateOf(false) }
+            IconButton(onClick = { menu = true }) { Icon(androidx.compose.material.icons.Icons.Filled.MoreVert, contentDescription = "Optionen für ${name ?: "die Quelle"}") }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("Bei ${name ?: "der Quelle"} ansehen") }, onClick = { menu = false; onOpen() })
+            }
+        }
     }
 }
+
+/** Euro amounts in [text] in violet ("estimated / uncertain"), the rest unchanged. */
+@Composable
+fun uncertainAmounts(text: String): androidx.compose.ui.text.AnnotatedString {
+    val violet = LocalStatusColors.current.uncertain
+    return androidx.compose.ui.text.buildAnnotatedString {
+        var last = 0
+        Regex("\\d{1,3}(?:\\.\\d{3})*,\\d{2}[\\s\\u00A0]?€").findAll(text).forEach { m ->
+            append(text.substring(last, m.range.first))
+            withStyle(androidx.compose.ui.text.SpanStyle(color = violet, fontWeight = FontWeight.SemiBold)) { append(m.value) }
+            last = m.range.last + 1
+        }
+        append(text.substring(last))
+    }
+}
+
+/** Rows that open a source's page: ripple on press; the ⋮ menu names the same action. */
+@Composable
+private fun Modifier.pressable(label: String, onClick: () -> Unit): Modifier =
+    clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = label, onClick = onClick).semantics(mergeDescendants = true) {}

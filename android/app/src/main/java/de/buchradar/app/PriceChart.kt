@@ -114,19 +114,21 @@ fun PriceChart(series: List<PriceSeries>, hidden: Set<String>, onHidden: (Set<St
             Text("heute", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            val allHidden = withData.all { it.id in hidden }
-            androidx.compose.material3.TextButton(onClick = { onHidden(if (allHidden) emptySet() else withData.map { it.id }.toSet()) },
-                modifier = Modifier.heightIn(min = 48.dp)) { Text(if (allHidden) "Alle einblenden" else "Alle ausblenden") }
-            if (older) androidx.compose.material3.TextButton(onClick = { everything = !everything },
-                modifier = Modifier.heightIn(min = 48.dp)) { Text(if (everything) "Nur letztes Jahr" else "Alles zeigen") }
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // "Alle" and the time span sit in the chip row, so the chips stay right below the chart.
+            // All on: filled with a check; some: outlined with "–"; none: outlined. Tapping: some/none → all, all → none.
+            val allShown = withData.none { it.id in hidden }
+            val noneShown = withData.all { it.id in hidden }
+            androidx.compose.material3.FilterChip(selected = allShown, onClick = { onHidden(if (allShown) withData.map { it.id }.toSet() else emptySet()) },
+                label = { Text("Alle") }, modifier = Modifier.heightIn(min = 40.dp),
+                leadingIcon = { Text(when { allShown -> "✓"; noneShown -> ""; else -> "–" }, style = MaterialTheme.typography.labelLarge) })
             withData.forEach { s ->
                 val on = s.id !in hidden
                 androidx.compose.material3.FilterChip(selected = on, onClick = { onHidden(if (on) hidden + s.id else hidden - s.id) },
                     label = { Text(if (s.dashed) "${s.label} (Angebote)" else s.label) }, modifier = Modifier.heightIn(min = 40.dp),
                     leadingIcon = { Box(Modifier.size(12.dp).clip(androidx.compose.foundation.shape.CircleShape).background(colors.getValue(s.id))) })
             }
+            if (older) androidx.compose.material3.FilterChip(selected = everything, onClick = { everything = !everything },
+                label = { Text("Ganzer Zeitraum") }, modifier = Modifier.heightIn(min = 40.dp))
         }
         best?.let { Text("Punkt: höchster Momox-Preis ${euro(it.cents)} am ${day.format(Date(it.at))}. Gestrichelt: Angebotspreise.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }

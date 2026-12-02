@@ -23,6 +23,9 @@ import de.buchradar.app.network.BookbotSource
 import de.buchradar.app.network.WerzahltmehrSource
 import de.buchradar.app.network.SourceStop
 import de.buchradar.app.network.SourceGuard
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
 
@@ -77,15 +80,34 @@ object BooklookerRefresh {
             BuchRadarDatabase.get(context).bookDao().deleteSource("studibuch")
             diagnostics.edit().putBoolean("studibuch_sign_fix", true).apply()
         }
-        var left = false
-        for (buyer in Buyers.all) if (enabled(context, buyer) && buyer != WerzahltmehrBuyer && buyer != KleinanzeigenSource && buyer != BuonoSource && buyer != BookbotSource) left = runBuyer(context, buyer) || left
-        if (enabled(context, KleinanzeigenSource)) left = runKleinanzeigen(context) || left
-        if (enabled(context, BuonoSource)) left = runBuono(context) || left
-        if (enabled(context, BookbotSource)) left = runBookbot(context) || left
-        if (enabled(context, WerzahltmehrBuyer)) left = runWerzahltmehr(context) || left
-        left = runEbay(context) || left
-        return runBooklooker(context) || left
+        // Different platforms do not compete, so each source runs in its own coroutine with its own limits (gap, batch,
+        // backoff stay unchanged). At most PARALLEL sources at once keeps the phone's connection calm.
+        val jobs = mutableListOf<Pair<String, suspend () -> Boolean>>()
+        for (buyer in Buyers.all) if (enabled(context, buyer) && buyer != WerzahltmehrBuyer && buyer != KleinanzeigenSource && buyer != BuonoSource && buyer != BookbotSource)
+            jobs += buyer.id to { runBuyer(context, buyer) }
+        if (enabled(context, KleinanzeigenSource)) jobs += KleinanzeigenSource.id to { runKleinanzeigen(context) }
+        if (enabled(context, BuonoSource)) jobs += BuonoSource.id to { runBuono(context) }
+        if (enabled(context, BookbotSource)) jobs += BookbotSource.id to { runBookbot(context) }
+        if (enabled(context, WerzahltmehrBuyer)) jobs += WerzahltmehrBuyer.id to { runWerzahltmehr(context) }
+        jobs += CheckHistory.SOURCE_EBAY to { runEbay(context) }
+        jobs += CheckHistory.SOURCE_BOOKLOOKER to { runBooklooker(context) }
+        val gate = kotlinx.coroutines.sync.Semaphore(PARALLEL)
+        val started = System.currentTimeMillis()
+        val left = kotlinx.coroutines.coroutineScope {
+            jobs.map { (id, job) ->
+                async {
+                    gate.withPermit {
+                        try { job() } catch (cancelled: CancellationException) { throw cancelled }
+                        catch (error: Exception) { AppLog.add(context, "$id: Lauf abgebrochen (${SourceHealth.kind(error)})"); true }
+                    }
+                }
+            }.awaitAll().any { it }
+        }
+        AppLog.add(context, "Weitere Quellen: Lauf in ${(System.currentTimeMillis() - started) / 1000} s" + if (left) ", Rest folgt" else "")
+        return left
     }
+
+    private const val PARALLEL = 5
 
     private suspend fun runBuyer(context: Context, buyer: BuyerSource): Boolean {
         if (System.currentTimeMillis() < buyer.pausedUntil(context)) return false
@@ -290,7 +312,9 @@ object BooklookerRefresh {
 
 class BooklookerWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = try {
-        if (BooklookerRefresh.run(applicationContext)) Result.retry() else Result.success()
+        val left = BooklookerRefresh.run(applicationContext)
+        PackageNotifier.afterRun(applicationContext)
+        if (left) Result.retry() else Result.success()
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (error: Exception) {

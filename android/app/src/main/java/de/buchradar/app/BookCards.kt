@@ -50,6 +50,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -188,7 +189,8 @@ internal fun BookCard(
         border = if (selected) BorderStroke(2.dp, scheme.primary) else null
     ) {
         Row(Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (selectionMode) Checkbox(checked = selected, onCheckedChange = { onSelect() }, modifier = Modifier.align(Alignment.CenterVertically))
+            // The card itself toggles the selection and carries the label; the box only shows the state.
+            if (selectionMode) Checkbox(checked = selected, onCheckedChange = null, modifier = Modifier.align(Alignment.CenterVertically))
             CoverImage(book.coverUrl, book.title, 64.dp, 94.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(book.title ?: "Unbekannter Titel", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -360,7 +362,7 @@ internal fun BestPriceMark(best: de.buchradar.app.domain.BestPrice.Status, long:
 @Composable
 internal fun ElsewhereNote(note: de.buchradar.app.domain.Elsewhere.Note, modifier: Modifier = Modifier) {
     val status = de.buchradar.app.ui.LocalStatusColors.current
-    val accent = if (note.sure) status.success else status.caution
+    val accent = if (note.sure) status.success else status.uncertain
     val strong = androidx.compose.ui.text.SpanStyle(color = accent, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
     val text = androidx.compose.ui.text.buildAnnotatedString {
         when {
@@ -400,5 +402,30 @@ internal fun BuyerGroupHeader(label: String, count: Int, sumCents: Int, minCents
         }
         if (open && bulk != null) ExternalLinkDialog(label, bulk, isbns.joinToString("\n")) { open = false }
         HorizontalDivider(Modifier.padding(top = 6.dp))
+    }
+}
+
+/**
+ * Only after a big addition: a calm line while some switched-on source has never answered for many books
+ * (at least 10 books or 10 %). Stale or paused sources do not trigger it; it disappears once every book was asked.
+ */
+@Composable
+internal fun NotYetAsked(total: Int, onOpen: () -> Unit) {
+    if (total == 0) return
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val rows by de.buchradar.app.data.BuchRadarDatabase.get(context).bookDao().observeEverAsked()
+        .collectAsState(initial = null as List<de.buchradar.app.data.SourceCount>?)
+    val ever = rows?.groupBy { if (it.source.startsWith("wzm-")) "werzahltmehr" else it.source }?.mapValues { (_, r) -> r.maxOf { it.books } } ?: return
+    val switchedOn = de.buchradar.app.network.Buyers.all.filter { BooklookerRefresh.enabled(context, it) }.map { it.id } + "momox"
+    val missing = switchedOn.maxOfOrNull { id -> maxOf(0, total - (ever[id] ?: 0)) } ?: 0
+    if (missing < 10 && missing * 10 < total) return
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Quellen in den Einstellungen ansehen", onClick = onOpen),
+        verticalAlignment = Alignment.CenterVertically) {
+        // Link look: the lead-in in the app colour, a grey chevron at the end.
+        Text(androidx.compose.ui.text.buildAnnotatedString {
+            withStyle(androidx.compose.ui.text.SpanStyle(color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)) { append("Weitere Quellen:") }
+            append(" " + (if (missing == 1) "1 Buch" else "$missing Bücher") + " noch nicht abgefragt")
+        }, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
