@@ -312,7 +312,9 @@ object BooklookerRefresh {
 
 class BooklookerWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = try {
-        if (BooklookerRefresh.run(applicationContext)) Result.retry() else Result.success()
+        val left = BooklookerRefresh.run(applicationContext)
+        PackageNotifier.afterRun(applicationContext)
+        if (left) Result.retry() else Result.success()
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (error: Exception) {

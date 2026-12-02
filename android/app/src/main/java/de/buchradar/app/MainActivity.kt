@@ -161,9 +161,19 @@ import de.buchradar.app.ui.InfoBanner
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    /** Buyer section a "Paket lohnt sich" notification asked for ("" = list by buyer without a section). */
+    private val openBuyer = androidx.compose.runtime.mutableStateOf<String?>(null)
+    private var bookListStateHolder: androidx.compose.foundation.lazy.LazyListState? = null
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra(PackageNotifier.EXTRA_BUYER)?.let { openBuyer.value = it }
+    }
+
     @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) intent?.getStringExtra(PackageNotifier.EXTRA_BUYER)?.let { openBuyer.value = it }
         de.buchradar.app.access.AccessKeys.init(applicationContext)
         BooklookerRefresh.schedule(applicationContext)
         setContent {
@@ -223,6 +233,7 @@ class MainActivity : ComponentActivity() {
                     offerMarks.groupBy { it.isbn }
                 }
                 val bookListState = rememberLazyListState()
+                bookListStateHolder = bookListState
                 var filterMenuOpen by remember { mutableStateOf(false) }
                 // While typing (field focused and keyboard shown), the navigation steps aside so the bottom
                 // search sits right above the keyboard; it returns as soon as the keyboard closes.
@@ -234,6 +245,21 @@ class MainActivity : ComponentActivity() {
                 val keyboard = LocalSoftwareKeyboardController.current
 
                 val search = session.search
+                // From a "Paket lohnt sich" notification: list by buyer, scrolled to that buyer's section.
+                val requestedBuyer = openBuyer.value
+                LaunchedEffect(requestedBuyer) {
+                    val buyer = requestedBuyer ?: return@LaunchedEffect
+                    session.settingsOpen.value = false; session.detailsBook.value = null
+                    search.showSold.value = false; search.sortMode.value = BookListQuery.SORT_BUYER
+                    openBuyer.value = null
+                    if (buyer.isNotEmpty()) repeat(60) {
+                        val state = bookListStateHolder ?: return@repeat
+                        state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "group:$buyer" }?.let { state.scrollToItem(it.index); return@LaunchedEffect }
+                        val last = state.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+                        if (last != null) state.scrollToItem(last)
+                        kotlinx.coroutines.delay(50)
+                    }
+                }
                 var searchInput by search.input
                 val inputAction = remember(searchInput) { BookInputFormat.classify(searchInput) }
                 val hasSearchInput = searchInput.isNotEmpty()
@@ -922,30 +948,11 @@ class MainActivity : ComponentActivity() {
                                     return candidates.maxByOrNull { it.cents }
                                 }
                                 // Sales plan over all active books (not only the visible ones).
-                                val planLabels = mutableMapOf("momox" to "Momox")
-                                val plan = run {
-                                    val offers = books.filter { it.soldAt == null && it.isbn.isNotBlank() }.associate { book ->
-                                        val freshLimit = de.buchradar.app.domain.Staleness.limitMillis(BooklookerRefresh.intervalMillis(context))
-                                        val momox = de.buchradar.app.domain.BookListQuery.offeredCents(book)?.takeIf { book.lastCheckedAt != null && System.currentTimeMillis() - book.lastCheckedAt <= freshLimit }
-                                        val bought = buyersByIsbn[book.isbn].orEmpty().filter { it.status == "BUYS" && it.priceCents != null && System.currentTimeMillis() - it.seenAt <= freshLimit }
-                                        val marks = marksByIsbn[book.isbn].orEmpty()
-                                        val checked = de.buchradar.app.domain.OfferCheck.statuses(
-                                            listOf(de.buchradar.app.domain.OfferCheck.Offer("momox", momox)) + bought.map { de.buchradar.app.domain.OfferCheck.Offer(it.source, it.priceCents) },
-                                            marks.filter { it.mark == de.buchradar.app.data.OfferMark.IGNORE }.map { it.source }.toSet(),
-                                            marks.filter { it.mark == de.buchradar.app.data.OfferMark.CONFIRM }.associate { it.source to it.priceCents })
-                                        val map = mutableMapOf<String, Int>()
-                                        if (momox != null && checked["momox"] == de.buchradar.app.domain.OfferCheck.Status.OK) map["momox"] = momox
-                                        bought.filter { checked[it.source] == de.buchradar.app.domain.OfferCheck.Status.OK }.forEach {
-                                            map[it.source] = it.priceCents!!; planLabels[it.source] = it.buyer ?: de.buchradar.app.network.Buyers.label(it.source)
-                                        }
-                                        book.id to map
-                                    }.filterValues { it.isNotEmpty() }
-                                    val read = offers.values.flatMap { it.keys }.distinct().mapNotNull { src -> BooklookerRefresh.minCents(context, src)?.let { src to it } }.toMap()
-                                    val minimums = offers.values.flatMap { it.keys }.distinct().mapNotNull { src -> de.buchradar.app.domain.SalesPlan.minimumOf(src, read)?.let { src to it } }.toMap()
-                                    val shipping = offers.values.flatMap { it.keys }.distinct().filter { it !in read }
-                                        .mapNotNull { src -> de.buchradar.app.domain.SalesPlan.shippingOf(src)?.let { src to it } }.toMap()
-                                    de.buchradar.app.domain.SalesPlan.plan(offers, minimums.filterKeys { it !in shipping }, shipping)
-                                }
+                                val built = de.buchradar.app.domain.PlanBuilder.build(books, buyerRows, offerMarks,
+                                    de.buchradar.app.domain.Staleness.limitMillis(BooklookerRefresh.intervalMillis(context)), System.currentTimeMillis(),
+                                    { BooklookerRefresh.minCents(context, it) }, de.buchradar.app.network.Buyers::label)
+                                val plan = built.plan
+                                val planLabels = built.labels
                                 de.buchradar.app.domain.SalesPlan.current = plan
                                 de.buchradar.app.domain.SalesPlan.labels = planLabels
                                 @Composable
