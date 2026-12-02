@@ -271,6 +271,9 @@ interface BookDao {
     fun observeLatestOf(sources: List<String>): Flow<List<CheckHistory>>
     @Query("DELETE FROM check_history WHERE source = :source")
     suspend fun deleteSource(source: String)
+
+    @Query("DELETE FROM check_history WHERE isbn IN (:isbns)")
+    suspend fun deleteHistoryFor(isbns: List<String>)
     /** Per ISBN and source at most [HISTORY_PER_SOURCE] changes and nothing older than three years. */
     @Query("""DELETE FROM check_history WHERE checkedAt < :cutoff OR id IN (SELECT h.id FROM check_history h WHERE
         (SELECT COUNT(*) FROM check_history n WHERE n.isbn = h.isbn AND n.source = h.source AND

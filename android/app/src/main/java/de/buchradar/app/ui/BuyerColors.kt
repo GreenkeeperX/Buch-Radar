@@ -3,6 +3,7 @@ package de.buchradar.app.ui
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 
 /**
  * One fixed colour per source (no logos), based on the colour-blind-safe Okabe–Ito set; light and dark variants.
@@ -37,5 +38,8 @@ object BuyerColors {
     fun pair(source: String): Pair = table[key(source)] ?: fallback[Math.floorMod(source.hashCode(), fallback.size)].let { Pair(it.first, it.second) }
 
     @Composable
-    fun of(source: String): Color = pair(source).let { Color(if (isSystemInDarkTheme()) it.dark else it.light) }
+    // Follows the app's own light/dark choice (not only the system setting), so names stay readable on its background.
+    fun of(source: String): Color = pair(source).let {
+        Color(if (androidx.compose.material3.MaterialTheme.colorScheme.surface.luminance() < 0.5f) it.dark else it.light)
+    }
 }

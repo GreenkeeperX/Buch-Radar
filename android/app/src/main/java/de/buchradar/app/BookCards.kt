@@ -189,7 +189,8 @@ internal fun BookCard(
         border = if (selected) BorderStroke(2.dp, scheme.primary) else null
     ) {
         Row(Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (selectionMode) Checkbox(checked = selected, onCheckedChange = { onSelect() }, modifier = Modifier.align(Alignment.CenterVertically))
+            // The card itself toggles the selection and carries the label; the box only shows the state.
+            if (selectionMode) Checkbox(checked = selected, onCheckedChange = null, modifier = Modifier.align(Alignment.CenterVertically))
             CoverImage(book.coverUrl, book.title, 64.dp, 94.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(book.title ?: "Unbekannter Titel", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
