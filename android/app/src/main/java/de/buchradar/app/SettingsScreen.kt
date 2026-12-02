@@ -254,7 +254,7 @@ private fun ChoiceMenu(label: String, choices: List<Pair<String, String>>, onCha
 @Composable
 private fun NavRow(label: String, detail: String? = null, detailColor: androidx.compose.ui.graphics.Color? = null, onClick: () -> Unit) {
     // Aligned with section titles and body text (no extra ListItem inset).
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onClick).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
             Text(label, style = MaterialTheme.typography.bodyLarge)
             detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = detailColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
@@ -288,7 +288,8 @@ private fun SourcesSummary(context: Context, startOpen: Boolean = false) {
     val color = when { used.isEmpty() -> MaterialTheme.colorScheme.outline; problems > 0 -> MaterialTheme.colorScheme.error; else -> status.success }
     val text = when { used.isEmpty() -> "Quellen: noch keine Abfrage"; problems == 0 -> "Quellen: in Ordnung"; problems == 1 -> "Quellen: 1 Problem"; else -> "Quellen: $problems Probleme" }
     Column {
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClickLabel = if (open) "Zuklappen" else "Aufklappen") { open = !open },
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClickLabel = if (open) "Zuklappen" else "Aufklappen") { open = !open }
+            .semantics(mergeDescendants = true) {},
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(14.dp).clip(androidx.compose.foundation.shape.CircleShape).background(color))
             Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)

@@ -341,7 +341,9 @@ class AccessibilityAuditTest {
             val ancestor: AccessibilityNodeInfo = current
             if (ancestor.isScrollable) {
                 val list = Rect().also { ancestor.getBoundsInScreen(it) }
-                return kotlin.math.abs(bounds.bottom - list.bottom) <= 1 || kotlin.math.abs(bounds.top - list.top) <= 1
+                // Rows also show in the list's content padding (beyond its reported bounds): a row reaching past
+                // either end of the list, or ending at it, is cut by scrolling.
+                return bounds.bottom >= list.bottom - 1 || bounds.top <= list.top + 1
             }
             current = current.parent
         }

@@ -207,4 +207,4 @@ fun uncertainAmounts(text: String): androidx.compose.ui.text.AnnotatedString {
 /** Rows that open a source's page: ripple on press; the ⋮ menu names the same action. */
 @Composable
 private fun Modifier.pressable(label: String, onClick: () -> Unit): Modifier =
-    clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = label, onClick = onClick)
+    clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = label, onClick = onClick).semantics(mergeDescendants = true) {}
