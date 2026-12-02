@@ -26,7 +26,7 @@ object PackageNotifier {
         if (dao.getRun()?.notify != true) return
         val prefs = app.getSharedPreferences("buchradar_settings", Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
-        val built = de.buchradar.app.domain.PlanBuilder.build(dao.getAll(), dao.latestBuyers(), dao.offerMarks(),
+        val built = de.buchradar.app.domain.PlanBuilder.build(dao.getAll(), dao.latestBuyers().filter { BooklookerRefresh.shown(app, it.source) }, dao.offerMarks(),
             de.buchradar.app.domain.Staleness.limitMillis(BooklookerRefresh.intervalMillis(app)), now,
             { BooklookerRefresh.minCents(app, it) }, de.buchradar.app.network.Buyers::label)
         val packages = built.plan.totals.map { t ->

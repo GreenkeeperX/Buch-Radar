@@ -51,13 +51,19 @@ data class PriceSeries(val id: String, val label: String, val points: List<Price
 /** Series per source from stored rows: Momox, each cash buyer, booklooker (cheapest used asking price). */
 fun priceSeries(momoxRows: List<CheckHistory>, otherRows: List<CheckHistory>): List<PriceSeries> {
     val momox = PriceSeries("momox", "Momox", PriceSteps.momox(momoxRows), dashed = false)
-    val others = otherRows.groupBy { it.source }.map { (source, rows) ->
+    // One series per buyer: values of the same buyer through Werzahltmehr ("wzm-rebuy") only fill gaps of the direct ones.
+    val others = otherRows.groupBy { row -> row.source.removePrefix("wzm-").takeIf { direct -> otherRows.any { it.source == direct } } ?: row.source }
+        .map { (source, all) ->
         val market = source == CheckHistory.SOURCE_BOOKLOOKER || source == CheckHistory.SOURCE_KLEINANZEIGEN || source == "buono" || source == CheckHistory.SOURCE_EBAY
+        val direct = all.filter { it.source == source }
+        val directTimes = direct.map { it.checkedAt }
+        val rows = direct + all.filter { it.source != source && directTimes.none { t -> kotlin.math.abs(t - it.checkedAt) <= de.buchradar.app.domain.BuyerMerge.MAX_DIRECT_AGE } }
         val points = rows.filter { it.status != "ERROR" && it.status != "UNKNOWN" && it.status != "INVALID" }.sortedBy { it.checkedAt }.flatMap { row ->
             val cents = if (market) (if ((row.offers ?: 0) > 0) row.priceCents ?: 0 else 0) else if (row.status == "BUYS") row.priceCents ?: 0 else 0
             listOfNotNull(PriceSteps.Point(row.checkedAt, cents), row.confirmedAt?.let { PriceSteps.Point(it, cents) })
-        }
-        PriceSeries(source, if (source == CheckHistory.SOURCE_BOOKLOOKER) "booklooker" else if (source == "buono") "BUONO" else if (source == CheckHistory.SOURCE_EBAY) "eBay" else if (market) "Kleinanzeigen" else rows.last().buyer ?: de.buchradar.app.network.Buyers.label(source), points, dashed = market)
+        }.sortedBy { it.at }
+        val named = (direct.lastOrNull() ?: rows.last())
+        PriceSeries(source, if (source == CheckHistory.SOURCE_BOOKLOOKER) "booklooker" else if (source == "buono") "BUONO" else if (source == CheckHistory.SOURCE_EBAY) "eBay" else if (market) "Kleinanzeigen" else named.buyer ?: de.buchradar.app.network.Buyers.label(source), points, dashed = market)
     }.sortedBy { it.label.lowercase() }
     return listOf(momox) + others
 }

@@ -87,8 +87,11 @@ fun BookDetailsScreen(
     val buonoRows by dao.observeLatest("buono").collectAsState(initial = emptyList())
     val kleinanzeigenRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_KLEINANZEIGEN).collectAsState(initial = emptyList())
     val offerMarks by dao.observeOfferMarks().collectAsState(initial = emptyList())
-    val buyerHistory by dao.observeOtherHistory(book.isbn).collectAsState(initial = emptyList())
-    val buyerRows by dao.observeLatestBuyers().collectAsState(initial = emptyList())
+    val allBuyerHistory by dao.observeOtherHistory(book.isbn).collectAsState(initial = emptyList())
+    val allBuyerRows by dao.observeLatestBuyers().collectAsState(initial = emptyList())
+    // Hidden buyers ("Ankäufer anzeigen") are left out of offers, totals and the chart.
+    val buyerHistory = allBuyerHistory.filter { BooklookerRefresh.shown(context, it.source) }
+    val buyerRows = allBuyerRows.filter { BooklookerRefresh.shown(context, it.source) }
     val bookBuyerRows = buyerRows.filter { book.isbn.isNotBlank() && it.isbn == book.isbn }.let { rows ->
         val keep = de.buchradar.app.domain.BuyerMerge.keep(rows.map { de.buchradar.app.domain.BuyerMerge.Row(it.source, it.seenAt, it.source.startsWith("wzm-")) }, System.currentTimeMillis())
         rows.filter { it.source in keep }
@@ -172,7 +175,7 @@ fun BookDetailsScreen(
                     val asked = bookBuyerRows.map { it.source.removePrefix("wzm-") }.toSet()
                     val notYet = if (book.isbn.isBlank()) emptyList() else listOf(de.buchradar.app.network.RebuyBuyer, de.buchradar.app.network.StudibuchBuyer,
                         de.buchradar.app.network.BuchlandoBuyer, de.buchradar.app.network.BuchmaxeBuyer)
-                        .filter { BooklookerRefresh.enabled(context, it) && it.id !in asked }
+                        .filter { BooklookerRefresh.enabled(context, it) && BooklookerRefresh.fetches(context, it) && it.id !in asked }
                         .map { BuyerOffer(it.label, null, null, null, source = it.id) }
                     val interval = BooklookerRefresh.intervalMillis(context)
                     val offers = (listOf(momoxOffer.copy(check = statuses["momox"] ?: de.buchradar.app.domain.OfferCheck.Status.OK)) + others + notYet)

@@ -33,11 +33,39 @@ import java.util.concurrent.TimeUnit
 object BooklookerRefresh {
     private const val WORK_NAME = "booklooker-refresh"
 
-    /** Opt-in setting per further buyer (rebuy, Studibuch, Buchlando, Buchmaxe); all off until switched on. */
-    fun enabled(context: Context, buyer: BuyerSource): Boolean =
-        context.applicationContext.getSharedPreferences("buchradar_settings", Context.MODE_PRIVATE).getBoolean(buyer.prefKey, false)
+    private fun settings(context: Context) = context.applicationContext.getSharedPreferences("buchradar_settings", Context.MODE_PRIVATE)
 
-    fun anyBuyer(context: Context) = Buyers.all.any { enabled(context, it) }
+    /** Marketplaces and the Bookbot estimate stay opt-in: their switch decides whether they are asked at all. */
+    fun isOptInSource(buyer: BuyerSource) = buyer == KleinanzeigenSource || buyer == BuonoSource || buyer == BookbotSource
+
+    /** The switch in "Ankäufer anzeigen": for buy-back buyers it only shows or hides them; prices are fetched anyway. */
+    fun enabled(context: Context, buyer: BuyerSource): Boolean = settings(context).getBoolean(buyer.prefKey, false)
+
+    /**
+     * Whether a source is asked. Sending ISBNs stays opt-in: a buy-back buyer is asked only once it has been switched on
+     * at least once (consent, also taken over from the switch state of earlier versions); hiding it later keeps
+     * fetching, a pause in Quellen stops it. Opt-in sources are asked only while switched on.
+     */
+    fun fetches(context: Context, buyer: BuyerSource): Boolean {
+        if (isOptInSource(buyer)) return enabled(context, buyer)
+        val prefs = settings(context)
+        val consent = prefs.getBoolean("fetch_consent_${buyer.id}", false) || enabled(context, buyer)
+        if (consent && !prefs.getBoolean("fetch_consent_${buyer.id}", false)) prefs.edit().putBoolean("fetch_consent_${buyer.id}", true).apply()
+        return consent && !prefs.getBoolean("fetch_off_${buyer.id}", false)
+    }
+
+    fun setFetching(context: Context, id: String, on: Boolean) = settings(context).edit().putBoolean("fetch_off_$id", !on).apply()
+    fun fetchingOff(context: Context, id: String) = settings(context).getBoolean("fetch_off_$id", false)
+
+    /** Sources whose values are shown (hidden buyers disappear everywhere; Werzahltmehr values follow both switches). */
+    fun shown(context: Context, source: String): Boolean {
+        val direct = source.removePrefix("wzm-")
+        val buyer = Buyers.all.firstOrNull { it.id == direct }
+        if (buyer != null && !enabled(context, buyer)) return false
+        return !source.startsWith("wzm-") || enabled(context, WerzahltmehrBuyer)
+    }
+
+    fun anyBuyer(context: Context) = Buyers.all.any { fetches(context, it) }
 
     /** Minimum sale value a buyer published, in cent (for the later sales plan). */
     fun minCents(context: Context, buyerId: String): Int? =
@@ -83,12 +111,12 @@ object BooklookerRefresh {
         // Different platforms do not compete, so each source runs in its own coroutine with its own limits (gap, batch,
         // backoff stay unchanged). At most PARALLEL sources at once keeps the phone's connection calm.
         val jobs = mutableListOf<Pair<String, suspend () -> Boolean>>()
-        for (buyer in Buyers.all) if (enabled(context, buyer) && buyer != WerzahltmehrBuyer && buyer != KleinanzeigenSource && buyer != BuonoSource && buyer != BookbotSource)
+        for (buyer in Buyers.all) if (fetches(context, buyer) && buyer != WerzahltmehrBuyer && !isOptInSource(buyer))
             jobs += buyer.id to { runBuyer(context, buyer) }
-        if (enabled(context, KleinanzeigenSource)) jobs += KleinanzeigenSource.id to { runKleinanzeigen(context) }
-        if (enabled(context, BuonoSource)) jobs += BuonoSource.id to { runBuono(context) }
-        if (enabled(context, BookbotSource)) jobs += BookbotSource.id to { runBookbot(context) }
-        if (enabled(context, WerzahltmehrBuyer)) jobs += WerzahltmehrBuyer.id to { runWerzahltmehr(context) }
+        if (fetches(context, KleinanzeigenSource)) jobs += KleinanzeigenSource.id to { runKleinanzeigen(context) }
+        if (fetches(context, BuonoSource)) jobs += BuonoSource.id to { runBuono(context) }
+        if (fetches(context, BookbotSource)) jobs += BookbotSource.id to { runBookbot(context) }
+        if (fetches(context, WerzahltmehrBuyer)) jobs += WerzahltmehrBuyer.id to { runWerzahltmehr(context) }
         jobs += CheckHistory.SOURCE_EBAY to { runEbay(context) }
         jobs += CheckHistory.SOURCE_BOOKLOOKER to { runBooklooker(context) }
         val gate = kotlinx.coroutines.sync.Semaphore(PARALLEL)
