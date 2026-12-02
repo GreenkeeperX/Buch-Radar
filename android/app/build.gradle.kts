@@ -29,8 +29,13 @@ android {
         applicationId = "de.buchradar.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 27
-        versionName = "0.15.0"
+        versionCode = 28
+        // Between releases the name carries "-dev"; it is removed for a release (docs/release-process.md).
+        versionName = "0.16.0-dev"
+        // Short commit of the build, shown next to the version in debug builds; empty outside a git checkout.
+        val gitHash = providers.exec { commandLine("git", "rev-parse", "--short=7", "HEAD"); isIgnoreExitValue = true }
+            .standardOutput.asText.map { it.trim().takeIf { h -> h.matches(Regex("[0-9a-f]{7}")) } ?: "" }.getOrElse("")
+        buildConfigField("String", "GIT_HASH", "\"$gitHash\"")
         buildConfigField("String", "MOMOX_API_TOKEN", "\"${momoxToken.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField("String", "GOOGLE_BOOKS_API_KEY", "\"${googleBooksKey.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField("String", "EBAY_APP_ID", "\"${ebayAppId.replace("\\", "\\\\").replace("\"", "\\\"")}\"")

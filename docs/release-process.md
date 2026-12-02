@@ -6,7 +6,10 @@ kein Ersatz für die noch offenen Review-Arbeiten.
 
 ## Vorbereitung
 
-1. Versionsname/-code erhöhen, Übergabe und Umsetzungsstand aktualisieren.
+1. Versionsname/-code erhöhen, Übergabe und Umsetzungsstand aktualisieren. Zwischen zwei
+   Releases trägt der Versionsname das Suffix `-dev` (z. B. `0.16.0-dev`), damit private
+   Testbuilds nicht wie ein Release aussehen; Debug-Builds zeigen dazu in den Einstellungen
+   den kurzen Commit-Hash. Beim Release das Suffix entfernen.
 2. JVM-Tests, Lint, Build und relevante Gerätetests ausführen. Bildschirm für UI-Tests
    entsperren. Backend-Vertragstests bei Vertragsänderungen ausführen.
 3. Vor Aktualisierung echter Geräte privat sichern; keine Datensicherung veröffentlichen.

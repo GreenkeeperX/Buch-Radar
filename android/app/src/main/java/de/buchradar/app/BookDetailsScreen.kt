@@ -206,8 +206,16 @@ fun BookDetailsScreen(
                             .clickable(onClickLabel = if (offersOpen) "Ankäufer zuklappen" else "Ankäufer aufklappen") {
                                 offersOpen = !offersOpen; detailPrefs.edit().putBoolean("offers_open", offersOpen).apply()
                             }.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Alle Ankäufer · $buying kaufen, ${offers.size - buying} kaufen nicht", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                            Text(if (offersOpen) "▴" else "▾", style = MaterialTheme.typography.titleMedium, color = scheme.onSurfaceVariant)
+                            // Quiet like body text; only the counts carry the rating colours.
+                            val good = de.buchradar.app.ui.LocalStatusColors.current.success
+                            Text(androidx.compose.ui.text.buildAnnotatedString {
+                                append("Alle Ankäufer · ")
+                                withStyle(androidx.compose.ui.text.SpanStyle(color = good, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)) { append("$buying") }
+                                append(" kaufen, ")
+                                withStyle(androidx.compose.ui.text.SpanStyle(color = scheme.onSurfaceVariant, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)) { append("${offers.size - buying}") }
+                                append(" kaufen nicht")
+                            }, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            Text(if (offersOpen) "▴" else "▾", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
                         }
                     }
                     if (offersOpen) items(offers, key = { "offer_" + it.name }) { offer ->

@@ -20,6 +20,8 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -159,7 +161,7 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                         item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Technik und Hilfe") }
                         item { NavRow("Diagnose und Protokoll") { log = AppLog.read(context); page = "log" } }
                         item { NavRow("Datenschutz und Datenquellen") { page = "privacy" } }
-                        item { Text("Bücher-Radar ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", Modifier.padding(top = 8.dp, bottom = 24.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        item { Text("Bücher-Radar ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})" + (if (BuildConfig.DEBUG && BuildConfig.GIT_HASH.isNotEmpty()) " · ${BuildConfig.GIT_HASH}" else ""), Modifier.padding(top = 8.dp, bottom = 24.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                     "buyers" -> {
                         item { Text("Diese Ankäufer fragt die App höchstens einmal täglich mit den ISBNs deiner unverkauften Bücher ab. Sie bieten keine offizielle Schnittstelle; bei einer Sperre pausiert die App die Quelle von selbst.", style = MaterialTheme.typography.bodyMedium) }
@@ -292,7 +294,9 @@ private fun SourcesSummary(context: Context, startOpen: Boolean = false) {
             Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             Icon(androidx.compose.material.icons.Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.graphicsLayer { rotationZ = if (open) 180f else 0f })
         }
-        if (open) used.forEach { (id, name, state) ->
+        if (open) used.forEachIndexed { index, (id, name, state) ->
+            // A thin line between sources keeps each source's actions visibly with it.
+            if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             SourceRow(id, name, state, ages[id], current[id]?.takeIf { total > 0 }?.let { n -> if (n >= total) "fertig" else "$n von $total aktuell" })
         }
     }
@@ -330,17 +334,28 @@ private fun SourceRow(id: String, name: String, state: SourceHealth.State, oldes
             state.failure?.let { Text(it + (state.successAt?.let { at -> " · zuletzt erfolgreich ${format.format(java.util.Date(at))}" } ?: ""),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             paused?.let { _ ->
-                // A block (captcha, IP lock) can be cleared by hand in the browser; the app takes nothing over from there.
-                de.buchradar.app.domain.ExternalLinks.home(id)?.let { url ->
-                    var ask by remember { mutableStateOf(false) }
-                    TextButton(onClick = { ask = true }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Seite im Browser öffnen") }
-                    if (ask) ExternalLinkDialog(name, url, null) { ask = false }
+                // Compact, side by side right under this source: small visible height, 48 dp touch targets.
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    // A block (captcha, IP lock) can be cleared by hand in the browser; the app takes nothing over from there.
+                    de.buchradar.app.domain.ExternalLinks.home(id)?.let { url ->
+                        var ask by remember { mutableStateOf(false) }
+                        CompactAction("Seite im Browser öffnen") { ask = true }
+                        if (ask) ExternalLinkDialog(name, url, null) { ask = false }
+                    }
+                    CompactAction("Jetzt erneut versuchen") {
+                        de.buchradar.app.network.SourceGuard.resume(context, id); paused = null; BooklookerRefresh.schedule(context, now = true)
+                    }
                 }
-                TextButton(onClick = { de.buchradar.app.network.SourceGuard.resume(context, id); paused = null; BooklookerRefresh.schedule(context, now = true) },
-                    modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Jetzt erneut versuchen") }
             }
         }
     }
+}
+
+/** Text action with a small visible height; the touch area stays 48 dp through the minimum interactive size. */
+@Composable
+private fun CompactAction(label: String, onClick: () -> Unit) {
+    Text(label, Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onClick).minimumInteractiveComponentSize()
+        .padding(vertical = 2.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
 }
 
 /** One log line: time small above the message, problems in the error colour. */
