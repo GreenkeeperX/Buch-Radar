@@ -30,7 +30,8 @@ object BookListQuery {
     const val SORT_BUYER = "buyer"
 
     val filters = listOf(
-        FILTER_ALL to "Alle", FILTER_AVAILABLE to "Ankauf", FILTER_UNAVAILABLE to "Kein Ankauf",
+        // Across all buyers: "Wird angekauft" = at least one confirmed, fresh, not ignored buyer (Momox included).
+        FILTER_ALL to "Alle", FILTER_AVAILABLE to "Wird angekauft", FILTER_UNAVAILABLE to "Kein Ankauf",
         FILTER_UNCHECKED to "Ungeprüft", FILTER_ERROR to "Fehler", FILTER_NO_ISBN to "Ohne ISBN"
     )
     val sorts = listOf(
@@ -50,10 +51,12 @@ object BookListQuery {
         .trim()
 
     fun matchesStatus(book: BookEntity, filter: String): Boolean = when (filter) {
-        FILTER_AVAILABLE -> offeredCents(book) != null
-        FILTER_UNAVAILABLE -> momoxEligible(book) && book.momoxStatus == "NOT_AVAILABLE"
-        FILTER_UNCHECKED -> momoxEligible(book) && book.lastCheckedAt == null
-        FILTER_ERROR -> momoxEligible(book) && (book.lastAttemptStatus == "ERROR" || book.momoxStatus == "ERROR")
+        FILTER_AVAILABLE -> offeredCents(book) != null || book.id in buyableIds
+        // Every buyer that answered says no (Momox and the others), and none buys it any more.
+        FILTER_UNAVAILABLE -> momoxEligible(book) && (book.lastCheckedAt != null || book.isbn in answeredIsbns) &&
+            offeredCents(book) == null && book.id !in buyableIds && book.isbn !in buyingIsbns
+        FILTER_UNCHECKED -> momoxEligible(book) && book.lastCheckedAt == null && book.isbn !in answeredIsbns
+        FILTER_ERROR -> momoxEligible(book) && (momoxError(book) || book.isbn in failedIsbns)
         FILTER_NO_ISBN -> !momoxEligible(book)
         else -> true
     }
@@ -61,6 +64,15 @@ object BookListQuery {
     /** Price that is currently offered; other states never count as a price. */
     /** The offer a sale can count on: an available book with a positive price. Overview and sale list share it. */
     fun offeredCents(book: BookEntity): Int? = book.currentPriceCents?.takeIf { momoxEligible(book) && book.momoxStatus == "AVAILABLE" && it > 0 && book.isbn !in ignoredMomox }
+
+    /** Book ids with at least one confirmed, fresh buy-back offer (any buyer); kept current from the sales plan. */
+    @Volatile var buyableIds: Set<String> = emptySet()
+    /** ISBNs another buyer has answered for / last bought (even if old) / last failed for; from the latest rows. */
+    @Volatile var answeredIsbns: Set<String> = emptySet()
+    @Volatile var buyingIsbns: Set<String> = emptySet()
+    @Volatile var failedIsbns: Set<String> = emptySet()
+
+    fun momoxError(book: BookEntity) = book.lastAttemptStatus == "ERROR" || book.momoxStatus == "ERROR"
 
     /** ISBNs whose Momox offer the user ignores ("Für dieses Buch ignorieren"); kept current from offer_marks. */
     @Volatile var ignoredMomox: Set<String> = emptySet()

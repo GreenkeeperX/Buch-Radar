@@ -219,7 +219,9 @@ class MainActivity : ComponentActivity() {
                 val booklookerByIsbn = remember(booklookerRows) { booklookerRows.associateBy { it.isbn } }
                 val kleinanzeigenRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_KLEINANZEIGEN).collectAsState(initial = emptyList())
                 val kleinanzeigenByKey = remember(kleinanzeigenRows) { kleinanzeigenRows.associate { it.isbn to de.buchradar.app.network.Kleinanzeigen.Summary.decode(it.detail) } }
-                val buyerRows by dao.observeLatestBuyers().collectAsState(initial = emptyList())
+                val allBuyerRows by dao.observeLatestBuyers().collectAsState(initial = emptyList())
+                // Buyers switched off in "Ankäufer anzeigen" disappear everywhere; their prices are still fetched.
+                val buyerRows = allBuyerRows.filter { BooklookerRefresh.shown(context, it.source) }
                 val buyersByIsbn = remember(buyerRows) {
                     val now = System.currentTimeMillis()
                     buyerRows.groupBy { it.isbn }.mapValues { (_, rows) ->
@@ -355,7 +357,19 @@ class MainActivity : ComponentActivity() {
                 )
                 val searchKeyboardActions = KeyboardActions(onDone = { submitField() }, onSearch = { submitField() })
                 val runMomoxCheck: (List<BookEntity>) -> Unit = { snapshot ->
-                    if (snapshot.isEmpty()) message = "Für diese Auswahl gibt es keine zu prüfenden Bücher."
+                    // Momox may be up to date while other buyers still have books due: those are asked anyway.
+                    if (snapshot.isEmpty()) scope.launch {
+                        // How many books the other buyers still have due in this cycle (largest gap of one switched-on buyer).
+                        val total = books.mapNotNull { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it.isbn) }.distinct().size
+                        val fresh = catchingOperation { dao.sourceProgress(System.currentTimeMillis() - BooklookerRefresh.intervalMillis(context)) }.getOrDefault(emptyList())
+                            .groupBy { it.source.removePrefix("wzm-") }.mapValues { (_, r) -> r.maxOf { it.books } }
+                        val due = de.buchradar.app.network.Buyers.all.filter { BooklookerRefresh.fetches(context, it) && BooklookerRefresh.enabled(context, it) }
+                            .maxOfOrNull { maxOf(0, total - (fresh[it.id] ?: 0)) } ?: 0
+                        message = if (due > 0) {
+                            BooklookerRefresh.schedule(context, now = true)
+                            "Momox ist aktuell. Weitere Quellen: " + (if (due == 1) "1 Buch wird" else "$due Bücher werden") + " abgefragt."
+                        } else "Alles ist aktuell."
+                    }
                     else scope.launch {
                         if (catchingOperation { MomoxCheckCoordinator.enqueue(context, snapshot) }.isFailure)
                             message = "Prüfung konnte nicht gestartet werden. Bitte erneut versuchen."
@@ -453,7 +467,17 @@ class MainActivity : ComponentActivity() {
                     shelfCorrectionQuery = null
                 }
                 val closeCandidates = search::leave
-                val visibleBooks = remember(books, soldBooks, showSoldBooks, statusFilter, sortMode, searchInput) {
+                // Sales plan over all active books, also the source of the "bei einem Ankäufer" filter.
+                val built = remember(books, buyerRows, offerMarks) {
+                    de.buchradar.app.domain.PlanBuilder.build(books, buyerRows, offerMarks,
+                        de.buchradar.app.domain.Staleness.limitMillis(BooklookerRefresh.intervalMillis(context)), System.currentTimeMillis(),
+                        { BooklookerRefresh.minCents(context, it) }, de.buchradar.app.network.Buyers::label)
+                }
+                BookListQuery.buyableIds = built.plan.assignments.keys + built.plan.unassigned
+                BookListQuery.answeredIsbns = buyerRows.filter { it.status != "ERROR" }.map { it.isbn }.toSet()
+                BookListQuery.buyingIsbns = buyerRows.filter { it.status == "BUYS" }.map { it.isbn }.toSet()
+                BookListQuery.failedIsbns = buyerRows.filter { it.status == "ERROR" }.map { it.isbn }.toSet()
+                val visibleBooks = remember(books, soldBooks, showSoldBooks, statusFilter, sortMode, searchInput, built, buyerRows) {
                     // Status chips exist only for active books; a filter chosen there must not hide sold books.
                     BookListQuery.apply(if (showSoldBooks) soldBooks else books, searchInput,
                         if (showSoldBooks) BookListQuery.FILTER_ALL else statusFilter,
@@ -948,9 +972,6 @@ class MainActivity : ComponentActivity() {
                                     return candidates.maxByOrNull { it.cents }
                                 }
                                 // Sales plan over all active books (not only the visible ones).
-                                val built = de.buchradar.app.domain.PlanBuilder.build(books, buyerRows, offerMarks,
-                                    de.buchradar.app.domain.Staleness.limitMillis(BooklookerRefresh.intervalMillis(context)), System.currentTimeMillis(),
-                                    { BooklookerRefresh.minCents(context, it) }, de.buchradar.app.network.Buyers::label)
                                 val plan = built.plan
                                 val planLabels = built.labels
                                 de.buchradar.app.domain.SalesPlan.current = plan

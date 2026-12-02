@@ -16,3 +16,18 @@ class EbaySeriesTest {
         assertEquals(listOf(900, 0), ebay.points.map { it.cents })
     }
 }
+
+class BuyerSeriesMergeTest {
+    @Test fun directAndComparisonValuesOfOneBuyerAreOneSeries() {
+        val day = 86_400_000L
+        val rows = listOf(
+            CheckHistory(isbn = "9783125171541", checkedAt = 10 * day, status = "BUYS", priceCents = 200, source = "rebuy", buyer = "rebuy"),
+            CheckHistory(isbn = "9783125171541", checkedAt = 10 * day + 3_600_000, status = "BUYS", priceCents = 150, source = "wzm-rebuy", buyer = "rebuy"),
+            CheckHistory(isbn = "9783125171541", checkedAt = 20 * day, status = "BUYS", priceCents = 180, source = "wzm-rebuy", buyer = "rebuy"),
+            CheckHistory(isbn = "9783125171541", checkedAt = 20 * day, status = "BUYS", priceCents = 90, source = "wzm-zoxs", buyer = "ZOXS"))
+        val series = priceSeries(emptyList(), rows).drop(1)
+        assertEquals(listOf("rebuy", "wzm-zoxs"), series.map { it.id }.sorted())
+        // The comparison value an hour after the direct one is dropped; the later one fills the gap.
+        assertEquals(listOf(200, 180), series.single { it.id == "rebuy" }.points.map { it.cents })
+    }
+}
