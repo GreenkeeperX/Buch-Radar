@@ -315,7 +315,6 @@ private fun SourceRow(id: String, name: String, state: SourceHealth.State, oldes
         state.attemptAt?.let { "zuletzt " + format.format(java.util.Date(it)) })
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.padding(top = 7.dp).size(10.dp).clip(androidx.compose.foundation.shape.CircleShape).background(color))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,

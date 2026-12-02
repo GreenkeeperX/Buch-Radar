@@ -25,6 +25,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.buchradar.app.data.BookEntity
@@ -59,6 +61,8 @@ fun BookDetailsScreen(
     val pending by dao.observePendingIsbns().collectAsState(initial = emptyList())
     val queued = book.isbn.isNotBlank() && book.isbn in pending
     val ebay = remember { de.buchradar.app.network.EbayPriceSource.forApp(context) }
+    val detailPrefs = remember { context.getSharedPreferences("buchradar_settings", android.content.Context.MODE_PRIVATE) }
+    var offersOpen by remember { mutableStateOf(detailPrefs.getBoolean("offers_open", false)) }
     val offer = de.buchradar.app.domain.BookListQuery.offeredCents(book)
     var ebayHint by remember(book.isbn) { mutableStateOf<String?>(null) }
     val ebayRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_EBAY).collectAsState(initial = emptyList())
@@ -170,25 +174,43 @@ fun BookDetailsScreen(
                         .map { it.copy(stale = it.at != null && de.buchradar.app.domain.Staleness.stale(it.at, System.currentTimeMillis(), interval)) }.sortedWith(
                         compareByDescending<BuyerOffer> { it.cents ?: -1 }.thenBy { it.unknown }.thenBy { it.at == null })
                     val bestCents = offers.filter { it.check == de.buchradar.app.domain.OfferCheck.Status.OK && !it.stale }.mapNotNull { it.cents }.filter { it > 0 }.maxOrNull()
+                    fun linkOf(source: String, name: String) = de.buchradar.app.domain.ExternalLinks.forSource(source, name.substringBefore(" (über"), book.isbn.ifBlank { null }, book.title, book.author)
                     item { HorizontalDivider(); SectionTitle("Ankäufer") }
-                    item { OfferSummary(offers) }
+                    item { OfferSummary(offers) { best -> linkOf(best.source, best.name)?.let { linkTarget = it } } }
                     // Where the sales plan puts this book, with the reason when that is not its single best offer.
                     de.buchradar.app.domain.SalesPlan.current?.let { plan ->
                         val planned = plan.assignments[book.id]
                         val single = offers.filter { (it.cents ?: 0) > 0 && it.check == de.buchradar.app.domain.OfferCheck.Status.OK && !it.stale }.maxByOrNull { it.cents!! }
-                        val text = when {
-                            planned == null -> null
-                            single != null && single.source != planned.buyer ->
-                                "Im Verkaufsplan: bei ${de.buchradar.app.domain.SalesPlan.labels[planned.buyer] ?: planned.buyer} – ${single.name} zahlt mehr, erreicht aber den Mindestwert nicht."
-                            else -> "Im Verkaufsplan: bei ${de.buchradar.app.domain.SalesPlan.labels[planned.buyer] ?: planned.buyer}."
+                        if (planned != null) item {
+                            // The planned buyer's name works like a link (same confirmation as the rows).
+                            val name = de.buchradar.app.domain.SalesPlan.labels[planned.buyer] ?: planned.buyer
+                            val link = linkOf(planned.buyer, name)
+                            val tail = if (single != null && single.source != planned.buyer) " – ${single.name} zahlt mehr, erreicht aber den Mindestwert nicht." else "."
+                            Text(androidx.compose.ui.text.buildAnnotatedString {
+                                append("Im Verkaufsplan: bei ")
+                                if (link != null) withLink(androidx.compose.ui.text.LinkAnnotation.Clickable("plan") { linkTarget = link }) {
+                                    withStyle(androidx.compose.ui.text.SpanStyle(color = MaterialTheme.colorScheme.primary, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)) { append(name) }
+                                } else append(name)
+                                append(tail)
+                            }, style = MaterialTheme.typography.bodyMedium)
                         }
-                        if (text != null) item { Text(text, style = MaterialTheme.typography.bodyMedium) }
                     }
                     bookbotRows.firstOrNull { it.isbn == book.isbn }?.let { row -> de.buchradar.app.network.Bookbot.detail(row.detail)?.let { line ->
                         item { MarketplaceLine(line, "Bookbot", de.buchradar.app.domain.ExternalLinks.forSource("bookbot", "Bookbot", book.isbn, book.title, book.author)
                             ?.let { l -> { linkTarget = l } }, "bookbot") }
                     } }
-                    items(offers, key = { "offer_" + it.name }) { offer ->
+                    // The full list folds away; one setting for all books, closed by default, so marketplaces move up.
+                    item {
+                        val buying = offers.count { (it.cents ?: 0) > 0 }
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .clickable(onClickLabel = if (offersOpen) "Ankäufer zuklappen" else "Ankäufer aufklappen") {
+                                offersOpen = !offersOpen; detailPrefs.edit().putBoolean("offers_open", offersOpen).apply()
+                            }.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Alle Ankäufer · $buying kaufen, ${offers.size - buying} kaufen nicht", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                            Text(if (offersOpen) "▴" else "▾", style = MaterialTheme.typography.titleMedium, color = scheme.onSurfaceVariant)
+                        }
+                    }
+                    if (offersOpen) items(offers, key = { "offer_" + it.name }) { offer ->
                         BuyerOfferRow(offer, bestCents, onOpen = de.buchradar.app.domain.ExternalLinks.forSource(offer.source, offer.name.substringBefore(" (über"), book.isbn.ifBlank { null }, book.title, book.author)
                             ?.let { link -> { linkTarget = link } }, onMark = { mark ->
                             scope.launch {

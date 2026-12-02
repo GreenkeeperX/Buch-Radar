@@ -48,20 +48,30 @@ private fun levelColor(level: OfferRating.Level?): Color {
 
 /** Summary card: best confirmed buy-back price and who pays it. */
 @Composable
-fun OfferSummary(offers: List<BuyerOffer>) {
+fun OfferSummary(offers: List<BuyerOffer>, onOpen: ((BuyerOffer) -> Unit)? = null) {
     val best = offers.filter { (it.cents ?: 0) > 0 && it.check == OfferCheck.Status.OK && !it.stale }.maxByOrNull { it.cents!! }
     val status = LocalStatusColors.current
+    val open = best?.let { b -> onOpen?.let { { it(b) } } }
     Surface(color = if (best != null) status.successContainer else status.neutralContainer, shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (best == null) {
-                Text("Derzeit kauft kein Anbieter dieses Buch an.", style = MaterialTheme.typography.titleMedium, color = status.onNeutralContainer)
-            } else {
-                Text("Bestes Angebot", style = MaterialTheme.typography.labelLarge, color = status.onSuccessContainer)
-                Text("${euro(best.cents!!)} bei ${best.name}", style = MaterialTheme.typography.headlineSmall, color = status.onSuccessContainer)
-                Text("Bestätigter Ankaufspreis" + (best.at?.let { ", Stand ${stand(it)}" } ?: ""), style = MaterialTheme.typography.bodyMedium,
-                    color = status.onSuccessContainer)
-                best.minCents?.let { Text("Mindestwert bei ${best.name}: ${euro(it)}", style = MaterialTheme.typography.bodyMedium, color = status.onSuccessContainer) }
+        modifier = Modifier.fillMaxWidth().then(if (open != null) Modifier.pressable("Bei ${best.name} ansehen, öffnet Browser", open) else Modifier)) {
+        Row(verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (best == null) {
+                    Text("Derzeit kauft kein Anbieter dieses Buch an.", style = MaterialTheme.typography.titleMedium, color = status.onNeutralContainer)
+                } else {
+                    Text("Bestes Angebot", style = MaterialTheme.typography.labelLarge, color = status.onSuccessContainer)
+                    Text("${euro(best.cents!!)} bei ${best.name}", style = MaterialTheme.typography.headlineSmall, color = status.onSuccessContainer)
+                    Text("Bestätigter Ankaufspreis" + (best.at?.let { ", Stand ${stand(it)}" } ?: ""), style = MaterialTheme.typography.bodyMedium,
+                        color = status.onSuccessContainer)
+                    best.minCents?.let { Text("Mindestwert bei ${best.name}: ${euro(it)}", style = MaterialTheme.typography.bodyMedium, color = status.onSuccessContainer) }
+                }
+            }
+            if (open != null) Box(Modifier.padding(top = 4.dp)) {
+                var menu by remember { mutableStateOf(false) }
+                IconButton(onClick = { menu = true }) { Icon(androidx.compose.material.icons.Icons.Filled.MoreVert, contentDescription = "Optionen für ${best.name}", tint = status.onSuccessContainer) }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Bei ${best.name.substringBefore(" (über")} ansehen") }, onClick = { menu = false; open() })
+                }
             }
         }
     }
