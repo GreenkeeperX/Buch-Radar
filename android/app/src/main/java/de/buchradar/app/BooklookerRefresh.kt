@@ -41,9 +41,18 @@ object BooklookerRefresh {
     /** The switch in "Ankäufer anzeigen": for buy-back buyers it only shows or hides them; prices are fetched anyway. */
     fun enabled(context: Context, buyer: BuyerSource): Boolean = settings(context).getBoolean(buyer.prefKey, false)
 
-    /** Whether a source is asked: buy-back buyers unless their fetching is paused in Quellen, opt-in sources when switched on. */
-    fun fetches(context: Context, buyer: BuyerSource): Boolean =
-        if (isOptInSource(buyer)) enabled(context, buyer) else !settings(context).getBoolean("fetch_off_${buyer.id}", false)
+    /**
+     * Whether a source is asked. Sending ISBNs stays opt-in: a buy-back buyer is asked only once it has been switched on
+     * at least once (consent, also taken over from the switch state of earlier versions); hiding it later keeps
+     * fetching, a pause in Quellen stops it. Opt-in sources are asked only while switched on.
+     */
+    fun fetches(context: Context, buyer: BuyerSource): Boolean {
+        if (isOptInSource(buyer)) return enabled(context, buyer)
+        val prefs = settings(context)
+        val consent = prefs.getBoolean("fetch_consent_${buyer.id}", false) || enabled(context, buyer)
+        if (consent && !prefs.getBoolean("fetch_consent_${buyer.id}", false)) prefs.edit().putBoolean("fetch_consent_${buyer.id}", true).apply()
+        return consent && !prefs.getBoolean("fetch_off_${buyer.id}", false)
+    }
 
     fun setFetching(context: Context, id: String, on: Boolean) = settings(context).edit().putBoolean("fetch_off_$id", !on).apply()
     fun fetchingOff(context: Context, id: String) = settings(context).getBoolean("fetch_off_$id", false)

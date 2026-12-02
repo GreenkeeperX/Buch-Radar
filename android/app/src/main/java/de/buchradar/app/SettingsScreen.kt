@@ -169,11 +169,15 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                     }
                     "buyers" -> {
                         // Buy-back buyers: the switch only shows or hides them; their prices are fetched anyway (pause per source in Quellen).
-                        item { Text("Ausgeschaltete Ankäufer blendet die App überall aus (Angebote, Bestes Angebot, Verkaufsplan, Hinweise, Verlauf). Ihre Preise fragt sie trotzdem weiter ab, höchstens einmal täglich; Abruf bei Störungen in den Einstellungen unter Quellen pausieren.", style = MaterialTheme.typography.bodyMedium) }
+                        item { Text("Ein Ankäufer wird erst abgefragt, wenn du ihn einmal einschaltest. Schaltest du ihn danach aus, blendet die App ihn überall aus (Angebote, Bestes Angebot, Verkaufsplan, Hinweise, Verlauf), fragt seine Preise aber weiter höchstens einmal täglich ab. Den Abruf selbst pausierst du in den Einstellungen unter Quellen.", style = MaterialTheme.typography.bodyMedium) }
                         de.buchradar.app.network.Buyers.all.filter { !BooklookerRefresh.isOptInSource(it) }.sortedBy { it.label.lowercase() }.forEach { buyer ->
                             item(key = "buyer_${buyer.id}") {
                                 var on by remember { mutableStateOf(prefs.getBoolean(buyer.prefKey, false)) }
-                                SwitchRow(buyer.label + " anzeigen", on) { on = it; prefs.edit().putBoolean(buyer.prefKey, it).apply() }
+                                SwitchRow(buyer.label + " anzeigen", on) {
+                                    on = it; prefs.edit().putBoolean(buyer.prefKey, it).apply()
+                                    // Switching a buyer on is the consent to send it ISBNs; it stays after hiding it again.
+                                    if (it) { prefs.edit().putBoolean("fetch_consent_${buyer.id}", true).apply(); BooklookerRefresh.schedule(context, now = true) }
+                                }
                             }
                         }
                         // Marketplaces and estimates stay opt-in: switched off they are not asked at all.
@@ -209,7 +213,7 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                     "access" -> accessPage(accessState, testAccess)
                     "privacy" -> {
                         item { de.buchradar.app.ui.SectionTitle("Kamera"); Text("Barcode und Text werden auf dem Gerät erkannt. Kamerabilder werden nicht hochgeladen. Bei einem einzelnen Buch vergleicht die App das Foto auf dem Gerät mit den Katalogcovern der Treffer (OpenCV, Apache-2.0); das Foto wird danach verworfen. Findet die Suche nichts Passendes, liest die App den Titel zusätzlich mit Tesseract (Apache-2.0) für alte Schriften, ebenfalls nur auf dem Gerät.") }
-                        item { de.buchradar.app.ui.SectionTitle("Online-Suche"); Text("Suchtext oder ISBN werden an Open Library, Google Books und bei Bedarf die Deutsche Nationalbibliothek gesendet. Die Dienste erhalten dabei auch die Netzwerkadresse. Momox erhält die zu prüfende ISBN. Die Ankäufer Buchlando, Buchmaxe, rebuy, Studibuch und Werzahltmehr erhalten höchstens einmal täglich die ISBNs deiner unverkauften Bücher, auch wenn sie ausgeblendet sind (Abruf unter Quellen pausierbar). Bookbot, BUONO und Kleinanzeigen nur, wenn eingeschaltet; booklooker und eBay nur mit eingetragenem Zugang. Suche und Ankaufspreise benötigen Internet.") }
+                        item { de.buchradar.app.ui.SectionTitle("Online-Suche"); Text("Suchtext oder ISBN werden an Open Library, Google Books und bei Bedarf die Deutsche Nationalbibliothek gesendet. Die Dienste erhalten dabei auch die Netzwerkadresse. Momox erhält die zu prüfende ISBN. Die Ankäufer Buchlando, Buchmaxe, rebuy, Studibuch und Werzahltmehr erhalten höchstens einmal täglich die ISBNs deiner unverkauften Bücher, sobald du sie einmal eingeschaltet hast, auch wenn sie danach ausgeblendet sind (Abruf unter Quellen pausierbar). Bookbot, BUONO und Kleinanzeigen nur, wenn eingeschaltet; booklooker und eBay nur mit eingetragenem Zugang. Suche und Ankaufspreise benötigen Internet.") }
                         item { de.buchradar.app.ui.SectionTitle("Deine Daten"); Text("Die Bücherliste bleibt lokal. Offene Regal-Funde werden mit erkanntem Text und Katalogtreffern lokal gespeichert, ohne Kameraaufnahmen. Sie sind nicht Teil des Bücherlisten-Exports oder der Systemsicherung. Android kann Einstellungen gemäß deinen Geräteoptionen sichern. Bücherliste, Diagnose, offene Prüfaufträge und eingetragene Zugänge sind von der Systemsicherung ausgeschlossen. Für einen Gerätewechsel bitte die Bücherliste exportieren und auf dem neuen Gerät importieren. Exportierte Bücherlisten enthalten deinen privaten Bestand.") }
                         item { de.buchradar.app.ui.SectionTitle("Ankauf"); Text("Bücher-Radar verkauft keine Bücher automatisch. Ein angezeigtes Angebot ersetzt nicht die Prüfung von Ausgabe und Zustand beim Verkaufsabschluss bei Momox.") }
                         item {
