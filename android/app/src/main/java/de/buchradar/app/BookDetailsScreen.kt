@@ -74,11 +74,19 @@ fun BookDetailsScreen(
     val ebayRow = ebayRows.firstOrNull { book.isbn.isNotBlank() && it.isbn == book.isbn }
     LaunchedEffect(book.isbn, offer, book.lastCheckedAt, ebayRow?.id) {
         // The regular check stores eBay like the other marketplaces; only books it has not reached yet ask live.
-        val stored = ebayRow?.let { row -> row.priceCents?.let { de.buchradar.app.network.EbayPriceHint.Summary(row.offers ?: 0, it, it, it) } }
-        ebayHint = if (ebay.enabled && book.soldAt == null && book.lastCheckedAt != null &&
-            de.buchradar.app.network.EbayPriceHint.worthAsking(book.isbn.isNotBlank(), offer))
-            de.buchradar.app.network.EbayPriceHint.hint(if (ebayRow != null) stored
-                else de.buchradar.app.domain.catchingOperation { ebay.summary(book.isbn) }.getOrNull(), offer) else null
+        // A live answer is stored in the history at once, so the next opening shows it with its date.
+        val worth = ebay.enabled && book.soldAt == null && book.lastCheckedAt != null &&
+            de.buchradar.app.network.EbayPriceHint.worthAsking(book.isbn.isNotBlank(), offer)
+        if (!worth) { ebayHint = null; return@LaunchedEffect }
+        if (ebayRow == null) {
+            if (System.currentTimeMillis() < de.buchradar.app.network.SourceGuard.pausedUntil(context, de.buchradar.app.data.CheckHistory.SOURCE_EBAY)) return@LaunchedEffect
+            de.buchradar.app.domain.catchingOperation { ebay.summary(book.isbn, book.title, book.author) }
+                .onSuccess { summary -> dao.insertHistory(BooklookerRefresh.ebayRow(book.isbn, summary)) }
+            return@LaunchedEffect
+        }
+        val stored = ebayRow.priceCents?.let { de.buchradar.app.network.EbayPriceHint.Summary(ebayRow.offers ?: 0, it, it, it,
+            byTitle = ebayRow.detail == de.buchradar.app.network.EbayPriceSource.DETAIL_BY_TITLE) }
+        ebayHint = de.buchradar.app.network.EbayPriceHint.hint(stored, offer, ebayRow.seenAt)
     }
     val booklookerRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER).collectAsState(initial = emptyList())
     val booklookerRow = booklookerRows.firstOrNull { book.isbn.isNotBlank() && it.isbn == book.isbn && it.status != "INVALID" }

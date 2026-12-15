@@ -19,7 +19,7 @@ val ebayAppId = providers.environmentVariable("EBAY_APP_ID").orNull ?: localSett
 val ebayCertId = providers.environmentVariable("EBAY_CERT_ID").orNull ?: localSettings.getProperty("ebay.certId", "")
 // booklooker REST API key: private builds only; it can also be entered on the device under Zugänge.
 val booklookerKey = providers.environmentVariable("BOOKLOOKER_API_KEY").orNull ?: localSettings.getProperty("booklooker.apiKey", "")
-if (momoxToken.isNotBlank() || googleBooksKey.isNotBlank() || ebayAppId.isNotBlank() || booklookerKey.isNotBlank())
+if (momoxToken.isNotBlank() || googleBooksKey.isNotBlank() || ebayAppId.isNotBlank() || ebayCertId.isNotBlank() || booklookerKey.isNotBlank())
     logger.lifecycle("Hinweis: Dieser Build enthält private Zugangswerte (Momox/Google Books/eBay/booklooker). Die APK nicht weitergeben oder veröffentlichen.")
 
 android {

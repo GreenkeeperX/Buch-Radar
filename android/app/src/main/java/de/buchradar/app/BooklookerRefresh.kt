@@ -248,28 +248,39 @@ object BooklookerRefresh {
     }
 
     /**
-     * eBay: used asking prices per ISBN through the official Browse API, once both keys are entered. Stored like the
-     * other marketplaces (lower quartile as price, number of comparable offers); never part of the sales plan.
-     * 25 books per run stays far below the API's daily limit.
+     * eBay: used asking prices (with shipping) per ISBN through the official Browse API, once both keys are entered.
+     * Stored like the other marketplaces (lower quartile as price, number of comparable offers, "title" in detail when
+     * only the title search found offers); never part of the sales plan. A failure stores nothing: timeouts, 429 and
+     * 5xx end the run through the shared source pauses, so the last valid price stays. 25 books per run stays far
+     * below the daily limit of 5000 calls.
      */
     private suspend fun runEbay(context: Context): Boolean {
         val ebay = de.buchradar.app.network.EbayPriceSource.forApp(context)
-        if (!ebay.enabled) return false
+        if (!ebay.enabled || System.currentTimeMillis() < SourceGuard.pausedUntil(context, CheckHistory.SOURCE_EBAY)) return false
         val dao = BuchRadarDatabase.get(context).bookDao()
+        val books = dao.getAll()
         val latest = dao.latest(CheckHistory.SOURCE_EBAY).associate { it.isbn to it.seenAt }
-        val due = Booklooker.due(dao.getAll().map { it.isbn to it.soldAt }, latest, System.currentTimeMillis(), intervalMillis(context))
+        val due = Booklooker.due(books.map { it.isbn to it.soldAt }, latest, System.currentTimeMillis(), intervalMillis(context))
             .filter { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it) == it }
+        val byIsbn = books.associateBy { it.isbn }
         var done = 0
         for (isbn in due.take(EBAY_BATCH)) {
-            val summary = try { ebay.summary(isbn, fresh = true) } catch (error: kotlinx.coroutines.CancellationException) { throw error }
-                catch (error: Exception) { AppLog.add(context, "eBay: Abfrage fehlgeschlagen (${error.javaClass.simpleName}); später erneut"); return true }
-            dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = System.currentTimeMillis(), status = if (summary == null) "NO_OFFERS" else "OFFERS",
-                priceCents = summary?.lowCents, offers = summary?.count ?: 0, source = CheckHistory.SOURCE_EBAY))
+            val book = byIsbn[isbn]
+            val summary = try { ebay.summary(isbn, book?.title, book?.author) } catch (error: kotlinx.coroutines.CancellationException) { throw error }
+                catch (stop: SourceStop) { AppLog.add(context, "${stop.message}; Pause"); return false }
+                catch (error: Exception) { AppLog.add(context, "eBay: Abfrage fehlgeschlagen (${error.javaClass.simpleName}); später erneut"); return false }
+            dao.insertHistory(ebayRow(isbn, summary))
             done++
         }
         if (done > 0) AppLog.add(context, "eBay: $done Bücher abgefragt")
         return due.size > done
     }
+
+    /** Check-history row for one eBay result: only ISBN, price, number of offers and date. */
+    fun ebayRow(isbn: String, summary: de.buchradar.app.network.EbayPriceHint.Summary?, at: Long = System.currentTimeMillis()) =
+        CheckHistory(isbn = isbn, checkedAt = at, status = if (summary == null) "NO_OFFERS" else "OFFERS", priceCents = summary?.lowCents,
+            offers = summary?.count ?: 0, source = CheckHistory.SOURCE_EBAY,
+            detail = if (summary?.byTitle == true) de.buchradar.app.network.EbayPriceSource.DETAIL_BY_TITLE else null)
 
     private const val EBAY_BATCH = 25
 

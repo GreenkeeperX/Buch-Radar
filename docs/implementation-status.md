@@ -291,5 +291,18 @@ nach Messung an freigegebenen Scanbeispielen als bestätigt.
 - **Links:** Quellenzeilen öffnen nach Rückfrage die öffentliche Seite (ISBN in der Adresse
   oder in der Zwischenablage); „ISBNs kopieren“ und Mehrfachseiten in „Nach Ankäufer“.
 
-Offen: eBay nach Freischaltung messen; Verkaufsplan mit Versandkosten statt hartem
+- **eBay (Browse API, Production, EBAY_DE, Stand 15.12.2026):** Token per Client-Credentials
+  (2 h gültig, wiederverwendet, bei 401 einmal neu), Suche nach ISBN, nur gebraucht,
+  Festpreis, Verkäufer in Deutschland; Preis mit Versand. Ohne Angebote zur ISBN einmal
+  Titelsuche (Titelwörter und Nachname im Angebotstitel, ohne Konvolute, Lektürehilfen,
+  Hörbücher), markiert als „Ausgabe nicht sicher gleich“. Gespeichert wie die anderen
+  Marktplätze in `check_history` (nur ISBN, Preis, Anzahl, Datum), Anzeige mit „Stand“.
+  Zeitüberschreitung, 429 und 5xx speichern nichts und laufen über den gemeinsamen
+  Rückzug. Kurztest unter Zugänge sucht eine ISBN statt nur den Token zu holen. Gemessen am
+  15.12.: 8 ISBNs, Antworten 0,4–0,8 s, 5000 Abrufe/Tag; 5 von 8 mit Angeboten zur ISBN,
+  die übrigen 3 nur über die Titelsuche (31–43 ähnliche Angebote). Live-Prüfung:
+  `EbayLiveProbe` (Unit-Test, nur mit `EBAY_LIVE_TEST=1`) und `SourcesLiveTest`
+  (Gerätetest-App, nur mit `-e sourcesLive true`, eine Anfrage je Quelle).
+
+Offen: Verkaufsplan mit Versandkosten statt hartem
 Mindestwert; Audit-Abbruch bei 200 % Schrift im Suchteil der Liste.
