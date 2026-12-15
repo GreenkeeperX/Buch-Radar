@@ -10,29 +10,30 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 /**
- * BUONO compares shop and marketplace offers (incl. used offers from Vinted) for an ISBN, the way its web page asks:
- * GET /search?q=<isbn> and /search/vinted/<isbn>. Asking prices only, shown with the marketplaces.
+ * BUONO compares shop and marketplace offers for an ISBN. Since December 2026 its search only answers the web page
+ * itself; the public book page /b/<isbn> is open to automated readers (robots.txt, about one request per second)
+ * and carries the offers as schema.org data. Asking prices only, shown with the marketplaces.
  */
 object Buono {
     data class Offer(val retailer: String, val cents: Int, val used: Boolean)
 
     private val adapter = Moshi.Builder().build()
         .adapter<Map<String, Any?>>(Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java))
+    private val ldJson = Regex("<script[^>]*type=\"application/ld\\+json\"[^>]*>(.*?)</script>", RegexOption.DOT_MATCHES_ALL)
+
+    /** Offers of the book page for exactly this ISBN-13; empty without a matching Book entry. */
+    fun page(html: String?, isbn: String): List<Offer> = ldJson.findAll(html.orEmpty())
+        .mapNotNull { runCatching { adapter.fromJson(it.groupValues[1]) }.getOrNull() }
+        .filter { BookIdentity.canonicalIsbn((it["isbn"] ?: it["gtin13"])?.toString()) == isbn }
+        .flatMap { book -> ((book["offers"] as? Map<*, *>)?.get("offers") as? List<*>).orEmpty().asSequence() }
+        .mapNotNull { (it as? Map<*, *>)?.let(::offer) }.toList()
 
     private fun offer(m: Map<*, *>): Offer? {
-        val cents = ((m["eur"] ?: m["price"]) as? Number)?.toDouble()?.times(100)?.roundToInt()?.takeIf { it > 0 } ?: return null
-        if (m["eur"] == null && (m["currency"] as? String)?.uppercase() != "EUR") return null
-        return Offer((m["retailer"] as? String)?.take(40) ?: "?", cents, (m["condition"] as? String)?.lowercase()?.contains("used") == true)
+        if ((m["priceCurrency"] as? String)?.uppercase() != "EUR") return null
+        val cents = m["price"]?.toString()?.toBigDecimalOrNull()?.movePointRight(2)?.toDouble()?.roundToInt()?.takeIf { it > 0 } ?: return null
+        val seller = ((m["seller"] as? Map<*, *>)?.get("name") as? String)?.take(40) ?: "?"
+        return Offer(seller, cents, (m["itemCondition"] as? String)?.contains("UsedCondition") == true)
     }
-
-    /** Offers of /search for exactly this ISBN-13. */
-    fun search(body: String?, isbn: String): List<Offer> {
-        val results = runCatching { adapter.fromJson(body.orEmpty()) }.getOrNull()?.get("results") as? List<*> ?: return emptyList()
-        return results.mapNotNull { it as? Map<*, *> }.filter { BookIdentity.canonicalIsbn(it["isbn"]?.toString()) == isbn }
-            .flatMap { (it["offers"] as? List<*>).orEmpty().mapNotNull { o -> (o as? Map<*, *>)?.let(::offer) } }
-    }
-
-    fun vinted(body: String?): Offer? = (runCatching { adapter.fromJson(body.orEmpty()) }.getOrNull()?.get("offer") as? Map<*, *>)?.let(::offer)
 
     /** "count|minUsedCents|retailers" for the details line. */
     fun encode(offers: List<Offer>): String = "${offers.count { it.used }}|${offers.filter { it.used }.minOfOrNull { it.cents } ?: 0}|" +
@@ -51,17 +52,16 @@ object BuonoSource : BuyerSource {
     override val id = "buono"; override val label = "BUONO (Angebotspreise)"; override val prefKey = "source_buono"; override val batch = 25
     private val http = BuyerHttp(id, maxCalls = 30, gapMillis = 5_000L)
     private val client by lazy { OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build() }
-    private const val UA = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
+    /** Honest identification: BUONO welcomes named readers on its book pages and refuses disguised browsers. */
+    private val UA = "BuecherRadar/${de.buchradar.app.BuildConfig.VERSION_NAME} (private Buecherliste)"
     override fun pausedUntil(context: Context) = http.pausedUntil(context)
     override suspend fun offers(context: Context, isbns: List<String>): Map<String, Rebuy.Offer>? = null
 
-    private fun get(url: String) = Request.Builder().url(url).header("User-Agent", UA).header("Accept", "application/json").build()
-
-    /** All offers for one ISBN (shops and Vinted); null when paused or busy. */
+    /** All offers of the book page for one ISBN (empty when BUONO does not know the book); null when paused or busy. */
     suspend fun lookup(context: Context, isbn: String): List<Buono.Offer>? {
-        val main = http.call(context, client, get("https://getbuono.com/search?q=$isbn")) ?: return null
-        val vinted = http.call(context, client, get("https://getbuono.com/search/vinted/$isbn"))
+        val request = Request.Builder().url("https://getbuono.com/b/$isbn").header("User-Agent", UA).header("Accept", "text/html").build()
+        val page = http.call(context, client, request, missingCodes = setOf(404)) ?: return null
         SourceGuard.ok(context, id)
-        return Buono.search(main, isbn) + listOfNotNull(Buono.vinted(vinted))
+        return Buono.page(page, isbn)
     }
 }

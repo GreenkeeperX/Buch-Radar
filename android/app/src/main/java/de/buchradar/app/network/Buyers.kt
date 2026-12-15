@@ -120,7 +120,8 @@ class BuyerHttp(private val id: String, maxCalls: Int, gapMillis: Long) {
         SourceGuard.fail(context, id, kind, text)
 
     /** Body of a 2xx answer; null when paused or the limiter is busy. Throws [SourceStop] on blocks and failures. */
-    suspend fun call(context: Context, client: OkHttpClient, request: Request, maxWaitMillis: Long = 60_000L): String? {
+    /** [missingCodes]: answers that mean "not known here" and give an empty body instead of a failure. */
+    suspend fun call(context: Context, client: OkHttpClient, request: Request, maxWaitMillis: Long = 60_000L, missingCodes: Set<Int> = emptySet()): String? {
         if (System.currentTimeMillis() < pausedUntil(context)) return null
         val wait = limiter.waitMillis(System.currentTimeMillis())
         if (wait > maxWaitMillis) return null
@@ -132,6 +133,7 @@ class BuyerHttp(private val id: String, maxCalls: Int, gapMillis: Long) {
             throw SourceGuard.fail(context, id, de.buchradar.app.domain.SourceBackoff.Kind.TRANSIENT, SourceHealth.kind(error))
         }
         when {
+            code in missingCodes -> return ""
             code !in 200..299 -> throw SourceGuard.fail(context, id, SourceGuard.kindOfHttp(code), SourceHealth.kindOfHttp(code), retryAfter)
             BuyerParsers.looksBlocked(text) -> throw SourceGuard.fail(context, id, de.buchradar.app.domain.SourceBackoff.Kind.ACCESS, "keine Daten (Sperrseite oder Captcha)")
         }
