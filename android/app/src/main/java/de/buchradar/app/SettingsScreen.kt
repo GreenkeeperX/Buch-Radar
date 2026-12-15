@@ -88,7 +88,7 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
     }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         BackHandler { if (page == "settings") onClose() else page = if (page == "access") "log" else "settings" }
-        Scaffold(modifier = Modifier.fillMaxSize().safeDrawingPadding(), topBar = { TopAppBar(title = { Text(when(page) { "log" -> "Diagnose"; "privacy" -> "Datenschutz"; "access" -> "Zugänge"; "buyers" -> "Weitere Ankäufer"; else -> "Einstellungen" }) }, navigationIcon = {
+        Scaffold(modifier = Modifier.fillMaxSize().safeDrawingPadding(), topBar = { TopAppBar(title = { Text(when(page) { "log" -> "Diagnose"; "privacy" -> "Datenschutz"; "access" -> "Zugänge"; "buyers" -> "Ankäufer anzeigen"; else -> "Einstellungen" }) }, navigationIcon = {
             IconButton(onClick = { if (page == "settings") onClose() else page = if (page == "access") "log" else "settings" }) {
                 Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
             }
@@ -118,6 +118,10 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                                         shape = SegmentedButtonDefaults.itemShape(index, options.size)) { Text(label) }
                                 }
                             }
+                        }
+                        item {
+                            var askWeb by remember { mutableStateOf(prefs.getBoolean("ask_before_web", true)) }
+                            SwitchRow("Vor dem Öffnen von Webseiten nachfragen", askWeb) { askWeb = it; prefs.edit().putBoolean("ask_before_web", it).apply() }
                         }
                         item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Automatische Prüfung") }
                         item { SwitchRow("Regelmäßig alle Quellen prüfen", automatic) { automatic = it; prefs.edit().putBoolean("auto_check", it).apply(); MomoxWorkScheduler.configure(context, it, days); if (it) BooklookerRefresh.schedule(context) } }
@@ -151,7 +155,7 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                                 all -> "alle $all eingeschaltet" to status.success
                                 else -> "$on von $all eingeschaltet" to status.caution
                             }
-                            NavRow("Weitere Ankäufer vergleichen", detail, detailColor = color) { page = "buyers" }
+                            NavRow("Ankäufer anzeigen", detail, detailColor = color) { page = "buyers" }
                         }
                         item(key = "sources") { HorizontalDivider(); SourcesSummary(context, startOpen = startAtSources) }
                         item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Datensicherung") }
@@ -164,11 +168,25 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                         item { Text("Bücher-Radar ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})" + (if (BuildConfig.DEBUG && BuildConfig.GIT_HASH.isNotEmpty()) " · ${BuildConfig.GIT_HASH}" else ""), Modifier.padding(top = 8.dp, bottom = 24.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                     "buyers" -> {
-                        item { Text("Diese Ankäufer fragt die App höchstens einmal täglich mit den ISBNs deiner unverkauften Bücher ab. Sie bieten keine offizielle Schnittstelle; bei einer Sperre pausiert die App die Quelle von selbst.", style = MaterialTheme.typography.bodyMedium) }
-                        de.buchradar.app.network.Buyers.all.sortedBy { it.label.lowercase() }.forEach { buyer ->
+                        // Buy-back buyers: the switch only shows or hides them; their prices are fetched anyway (pause per source in Quellen).
+                        item { Text("Ein Ankäufer wird erst abgefragt, wenn du ihn einmal einschaltest. Schaltest du ihn danach aus, blendet die App ihn überall aus (Angebote, Bestes Angebot, Verkaufsplan, Hinweise, Verlauf), fragt seine Preise aber weiter höchstens einmal täglich ab. Den Abruf selbst pausierst du in den Einstellungen unter Quellen.", style = MaterialTheme.typography.bodyMedium) }
+                        de.buchradar.app.network.Buyers.all.filter { !BooklookerRefresh.isOptInSource(it) }.sortedBy { it.label.lowercase() }.forEach { buyer ->
                             item(key = "buyer_${buyer.id}") {
                                 var on by remember { mutableStateOf(prefs.getBoolean(buyer.prefKey, false)) }
-                                SwitchRow(buyer.label, on) { on = it; prefs.edit().putBoolean(buyer.prefKey, it).apply(); if (it) BooklookerRefresh.schedule(context, now = true) }
+                                SwitchRow(buyer.label + " anzeigen", on) {
+                                    on = it; prefs.edit().putBoolean(buyer.prefKey, it).apply()
+                                    // Switching a buyer on is the consent to send it ISBNs; it stays after hiding it again.
+                                    if (it) { prefs.edit().putBoolean("fetch_consent_${buyer.id}", true).apply(); BooklookerRefresh.schedule(context, now = true) }
+                                }
+                            }
+                        }
+                        // Marketplaces and estimates stay opt-in: switched off they are not asked at all.
+                        item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Marktplätze und Schätzungen") }
+                        item { Text("Diese Quellen fragt die App nur ab, wenn sie eingeschaltet sind.", style = MaterialTheme.typography.bodyMedium) }
+                        de.buchradar.app.network.Buyers.all.filter { BooklookerRefresh.isOptInSource(it) }.sortedBy { it.label.lowercase() }.forEach { buyer ->
+                            item(key = "buyer_${buyer.id}") {
+                                var on by remember { mutableStateOf(prefs.getBoolean(buyer.prefKey, false)) }
+                                SwitchRow(buyer.label + " abfragen", on) { on = it; prefs.edit().putBoolean(buyer.prefKey, it).apply(); if (it) BooklookerRefresh.schedule(context, now = true) }
                             }
                         }
                     }
@@ -195,7 +213,7 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                     "access" -> accessPage(accessState, testAccess)
                     "privacy" -> {
                         item { de.buchradar.app.ui.SectionTitle("Kamera"); Text("Barcode und Text werden auf dem Gerät erkannt. Kamerabilder werden nicht hochgeladen. Bei einem einzelnen Buch vergleicht die App das Foto auf dem Gerät mit den Katalogcovern der Treffer (OpenCV, Apache-2.0); das Foto wird danach verworfen. Findet die Suche nichts Passendes, liest die App den Titel zusätzlich mit Tesseract (Apache-2.0) für alte Schriften, ebenfalls nur auf dem Gerät.") }
-                        item { de.buchradar.app.ui.SectionTitle("Online-Suche"); Text("Suchtext oder ISBN werden an Open Library, Google Books und bei Bedarf die Deutsche Nationalbibliothek gesendet. Die Dienste erhalten dabei auch die Netzwerkadresse. Momox erhält die zu prüfende ISBN. Eingeschaltete weitere Quellen (Bookbot, Buchlando, Buchmaxe, BUONO, Kleinanzeigen, rebuy, Studibuch, Werzahltmehr) erhalten einmal täglich die ISBNs deiner unverkauften Bücher, booklooker und eBay (jeweils mit eingetragenem Zugang) ebenso. Suche und Ankaufspreise benötigen Internet.") }
+                        item { de.buchradar.app.ui.SectionTitle("Online-Suche"); Text("Suchtext oder ISBN werden an Open Library, Google Books und bei Bedarf die Deutsche Nationalbibliothek gesendet. Die Dienste erhalten dabei auch die Netzwerkadresse. Momox erhält die zu prüfende ISBN. Die Ankäufer Buchlando, Buchmaxe, rebuy, Studibuch und Werzahltmehr erhalten höchstens einmal täglich die ISBNs deiner unverkauften Bücher, sobald du sie einmal eingeschaltet hast, auch wenn sie danach ausgeblendet sind (Abruf unter Quellen pausierbar). Bookbot, BUONO und Kleinanzeigen nur, wenn eingeschaltet; booklooker und eBay nur mit eingetragenem Zugang. Suche und Ankaufspreise benötigen Internet.") }
                         item { de.buchradar.app.ui.SectionTitle("Deine Daten"); Text("Die Bücherliste bleibt lokal. Offene Regal-Funde werden mit erkanntem Text und Katalogtreffern lokal gespeichert, ohne Kameraaufnahmen. Sie sind nicht Teil des Bücherlisten-Exports oder der Systemsicherung. Android kann Einstellungen gemäß deinen Geräteoptionen sichern. Bücherliste, Diagnose, offene Prüfaufträge und eingetragene Zugänge sind von der Systemsicherung ausgeschlossen. Für einen Gerätewechsel bitte die Bücherliste exportieren und auf dem neuen Gerät importieren. Exportierte Bücherlisten enthalten deinen privaten Bestand.") }
                         item { de.buchradar.app.ui.SectionTitle("Ankauf"); Text("Bücher-Radar verkauft keine Bücher automatisch. Ein angezeigtes Angebot ersetzt nicht die Prüfung von Ausgabe und Zustand beim Verkaufsabschluss bei Momox.") }
                         item {
@@ -334,6 +352,14 @@ private fun SourceRow(id: String, name: String, state: SourceHealth.State, oldes
                 color = if ((days ?: 0) > 3) de.buchradar.app.ui.LocalStatusColors.current.caution else MaterialTheme.colorScheme.onSurfaceVariant)
             state.failure?.let { Text(it + (state.successAt?.let { at -> " · zuletzt erfolgreich ${format.format(java.util.Date(at))}" } ?: ""),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            // Buy-back buyers can be paused here (for disruptions); showing or hiding is the switch in "Ankäufer anzeigen".
+            de.buchradar.app.network.Buyers.all.firstOrNull { it.id == id && !BooklookerRefresh.isOptInSource(it) }?.let { buyer ->
+                var off by remember(id) { mutableStateOf(BooklookerRefresh.fetchingOff(context, id)) }
+                if (off) Text("Abruf pausiert", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                CompactAction(if (off) "Abruf fortsetzen" else "Abruf pausieren") {
+                    off = !off; BooklookerRefresh.setFetching(context, buyer.id, !off); if (!off) BooklookerRefresh.schedule(context, now = true)
+                }
+            }
             paused?.let { _ ->
                 // Compact, side by side right under this source: small visible height, 48 dp touch targets.
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {

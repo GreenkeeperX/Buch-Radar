@@ -69,16 +69,26 @@ fun BookDetailsScreen(
     val detailPrefs = remember { context.getSharedPreferences("buchradar_settings", android.content.Context.MODE_PRIVATE) }
     var offersOpen by remember { mutableStateOf(detailPrefs.getBoolean("offers_open", false)) }
     val offer = de.buchradar.app.domain.BookListQuery.offeredCents(book)
-    var ebayHint by remember(book.isbn) { mutableStateOf<String?>(null) }
-    val ebayRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_EBAY).collectAsState(initial = emptyList())
-    val ebayRow = ebayRows.firstOrNull { book.isbn.isNotBlank() && it.isbn == book.isbn }
-    LaunchedEffect(book.isbn, offer, book.lastCheckedAt, ebayRow?.id) {
-        // The regular check stores eBay like the other marketplaces; only books it has not reached yet ask live.
-        val stored = ebayRow?.let { row -> row.priceCents?.let { de.buchradar.app.network.EbayPriceHint.Summary(row.offers ?: 0, it, it, it) } }
-        ebayHint = if (ebay.enabled && book.soldAt == null && book.lastCheckedAt != null &&
-            de.buchradar.app.network.EbayPriceHint.worthAsking(book.isbn.isNotBlank(), offer))
-            de.buchradar.app.network.EbayPriceHint.hint(if (ebayRow != null) stored
-                else de.buchradar.app.domain.catchingOperation { ebay.summary(book.isbn) }.getOrNull(), offer) else null
+    // null until Room has answered, so a slow first emission never looks like "no stored eBay price".
+    val ebayRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_EBAY).collectAsState(initial = null)
+    val ebayRow = ebayRows?.firstOrNull { book.isbn.isNotBlank() && it.isbn == book.isbn }
+    val ebayWorth = ebay.enabled && book.soldAt == null && de.buchradar.app.network.EbayPriceHint.worthAsking(book.isbn.isNotBlank(), offer)
+    // Derived from the observed row, so a confirmed unchanged result shows its new date at once.
+    val ebayHint = ebayRow?.takeIf { ebayWorth }?.let { row ->
+        de.buchradar.app.network.EbayPriceHint.hint(row.priceCents?.let { de.buchradar.app.network.EbayPriceHint.Summary(row.offers ?: 0, it, it, it,
+            byTitle = row.detail == de.buchradar.app.network.EbayPriceSource.DETAIL_BY_TITLE) }, offer, row.seenAt)
+    }
+    LaunchedEffect(book.isbn, ebayWorth, ebayRows != null, ebayRow == null) {
+        // The regular check stores eBay like the other marketplaces; a book it has not reached yet asks live once
+        // and stores the answer in the history.
+        if (!ebayWorth || ebayRows == null || ebayRow != null) return@LaunchedEffect
+        if (System.currentTimeMillis() < de.buchradar.app.network.SourceGuard.pausedUntil(context, de.buchradar.app.data.CheckHistory.SOURCE_EBAY)) return@LaunchedEffect
+        // Skipped while the regular check is at this book; its answer arrives through the observed row.
+        de.buchradar.app.domain.catchingOperation {
+            de.buchradar.app.network.EbayPriceSource.alone(book.isbn) {
+                dao.insertHistory(BooklookerRefresh.ebayRow(book.isbn, ebay.summary(book.isbn, book.title, book.author)))
+            }
+        }
     }
     val booklookerRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER).collectAsState(initial = emptyList())
     val booklookerRow = booklookerRows.firstOrNull { book.isbn.isNotBlank() && it.isbn == book.isbn && it.status != "INVALID" }
@@ -87,8 +97,11 @@ fun BookDetailsScreen(
     val buonoRows by dao.observeLatest("buono").collectAsState(initial = emptyList())
     val kleinanzeigenRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_KLEINANZEIGEN).collectAsState(initial = emptyList())
     val offerMarks by dao.observeOfferMarks().collectAsState(initial = emptyList())
-    val buyerHistory by dao.observeOtherHistory(book.isbn).collectAsState(initial = emptyList())
-    val buyerRows by dao.observeLatestBuyers().collectAsState(initial = emptyList())
+    val allBuyerHistory by dao.observeOtherHistory(book.isbn).collectAsState(initial = emptyList())
+    val allBuyerRows by dao.observeLatestBuyers().collectAsState(initial = emptyList())
+    // Hidden buyers ("Ankäufer anzeigen") are left out of offers, totals and the chart.
+    val buyerHistory = allBuyerHistory.filter { BooklookerRefresh.shown(context, it.source) }
+    val buyerRows = allBuyerRows.filter { BooklookerRefresh.shown(context, it.source) }
     val bookBuyerRows = buyerRows.filter { book.isbn.isNotBlank() && it.isbn == book.isbn }.let { rows ->
         val keep = de.buchradar.app.domain.BuyerMerge.keep(rows.map { de.buchradar.app.domain.BuyerMerge.Row(it.source, it.seenAt, it.source.startsWith("wzm-")) }, System.currentTimeMillis())
         rows.filter { it.source in keep }
@@ -172,7 +185,7 @@ fun BookDetailsScreen(
                     val asked = bookBuyerRows.map { it.source.removePrefix("wzm-") }.toSet()
                     val notYet = if (book.isbn.isBlank()) emptyList() else listOf(de.buchradar.app.network.RebuyBuyer, de.buchradar.app.network.StudibuchBuyer,
                         de.buchradar.app.network.BuchlandoBuyer, de.buchradar.app.network.BuchmaxeBuyer)
-                        .filter { BooklookerRefresh.enabled(context, it) && it.id !in asked }
+                        .filter { BooklookerRefresh.enabled(context, it) && BooklookerRefresh.fetches(context, it) && it.id !in asked }
                         .map { BuyerOffer(it.label, null, null, null, source = it.id) }
                     val interval = BooklookerRefresh.intervalMillis(context)
                     val offers = (listOf(momoxOffer.copy(check = statuses["momox"] ?: de.buchradar.app.domain.OfferCheck.Status.OK)) + others + notYet)
@@ -324,7 +337,9 @@ fun BookDetailsScreen(
                 val groups = de.buchradar.app.domain.HistoryGroups.of(
                     (history + buyerHistory.filter { it.status in setOf("BUYS", "NOT_BUYING", "OFFERS", "NO_OFFERS") })
                         .filter { it.source !in hiddenSources }
-                        .map { de.buchradar.app.domain.HistoryGroups.Span(it.status, it.priceCents, it.checkedAt, it.seenAt, it.error, it.source) })
+                        .map { de.buchradar.app.domain.HistoryGroups.Span(
+                            // eBay offers of similar editions (title search) stay apart from exact-ISBN offers.
+                            ebayStatus(it), it.priceCents.takeIf { _ -> ebayStatus(it) != "FEW_OFFERS" }, it.checkedAt, it.seenAt, it.error, it.source) })
                 // A header right below the chart opens and closes the list; it stays on top while open.
                 if (groups.isNotEmpty()) item {
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -350,6 +365,8 @@ fun BookDetailsScreen(
                         val (label, color) = when (group.status) {
                             "AVAILABLE", "BUYS" -> formatEuro((group.priceCents ?: 0).toLong()) to status.success
                             "OFFERS" -> "ab " + formatEuro((group.priceCents ?: 0).toLong()) to de.buchradar.app.ui.LocalStatusColors.current.uncertain
+                            "SIMILAR_OFFERS" -> "ähnliche ab " + formatEuro((group.priceCents ?: 0).toLong()) to de.buchradar.app.ui.LocalStatusColors.current.uncertain
+                            "FEW_OFFERS" -> "vereinzelt" to scheme.onSurfaceVariant
                             "NOT_AVAILABLE", "NOT_BUYING" -> "Kein Ankauf" to scheme.onSurfaceVariant
                             "NO_OFFERS" -> "keine Angebote" to scheme.onSurfaceVariant
                             "ERROR" -> "Fehlgeschlagen" to scheme.error
@@ -375,4 +392,15 @@ private fun SectionStart(title: String) {
         HorizontalDivider()
         SectionTitle(title)
     }
+}
+
+/**
+ * eBay rows in the history list: fewer than five offers name no price (like the details hint), title-search offers
+ * may be another edition and stay apart from exact-ISBN offers.
+ */
+internal fun ebayStatus(row: de.buchradar.app.data.CheckHistory): String = when {
+    row.source != de.buchradar.app.data.CheckHistory.SOURCE_EBAY || row.status != "OFFERS" -> row.status
+    (row.offers ?: 0) < de.buchradar.app.network.EbayPriceHint.MIN_COMPARABLE -> "FEW_OFFERS"
+    row.detail == de.buchradar.app.network.EbayPriceSource.DETAIL_BY_TITLE -> "SIMILAR_OFFERS"
+    else -> row.status
 }

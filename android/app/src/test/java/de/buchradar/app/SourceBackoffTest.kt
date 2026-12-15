@@ -29,6 +29,19 @@ class SourceBackoffTest {
         assertEquals(120_000L, SourceBackoff.failure(SourceBackoff.State(), Kind.RATE_LIMIT, 0, retryAfterSeconds = 120).pausedUntil)
     }
 
+    @Test fun shorterPauseNeverReplacesALongerOne() {
+        val long = SourceBackoff.failure(SourceBackoff.State(), Kind.RATE_LIMIT, 0, retryAfterSeconds = 86_400)
+        val after = SourceBackoff.failure(long, Kind.RATE_LIMIT, 1_000, retryAfterSeconds = 60)
+        assertEquals(long.pausedUntil, after.pausedUntil)
+        val format = SourceBackoff.failure(SourceBackoff.State(), Kind.FORMAT, 0)
+        assertEquals(Kind.FORMAT, SourceBackoff.failure(format, Kind.TRANSIENT, 1_000).kind)
+    }
+
+    @Test fun timeoutDoesNotLiftAPauseSetMeanwhile() {
+        val paused = SourceBackoff.failure(SourceBackoff.State(), Kind.RATE_LIMIT, 1_000)
+        assertEquals(paused.pausedUntil, SourceBackoff.failure(paused, Kind.TRANSIENT, 2_000).pausedUntil)
+    }
+
     @Test fun transientOnlyPausesAfterThreeInARow() {
         var s = SourceBackoff.failure(SourceBackoff.State(), Kind.TRANSIENT, 0)
         assertEquals(0L, s.pausedUntil)

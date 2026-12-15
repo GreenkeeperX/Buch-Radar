@@ -22,7 +22,13 @@ object SourceBackoff {
     fun success(): State = State()
 
     /** [random] in 0..1 spreads access pauses by ±20 % so retries do not line up. */
-    fun failure(state: State, kind: Kind, now: Long, retryAfterSeconds: Long? = null, random: Double = 0.5): State = when (kind) {
+    /** Like [step], but a pause that ends later (set by another request meanwhile) stays with its reason. */
+    fun failure(state: State, kind: Kind, now: Long, retryAfterSeconds: Long? = null, random: Double = 0.5): State {
+        val next = step(state, kind, now, retryAfterSeconds, random)
+        return if (state.pausedUntil > now && state.pausedUntil > next.pausedUntil) next.copy(pausedUntil = state.pausedUntil, kind = state.kind) else next
+    }
+
+    private fun step(state: State, kind: Kind, now: Long, retryAfterSeconds: Long? = null, random: Double = 0.5): State = when (kind) {
         Kind.RATE_LIMIT -> {
             val pause = retryAfterSeconds?.coerceIn(60, 2 * 86_400)?.times(1000) ?: if (state.rateStep == 0) 6 * HOUR else DAY
             state.copy(pausedUntil = now + pause, rateStep = state.rateStep + 1, kind = kind)
@@ -30,7 +36,7 @@ object SourceBackoff {
         Kind.TRANSIENT -> {
             val streak = state.transientStreak + 1
             if (streak < TRANSIENT_LIMIT) state.copy(pausedUntil = 0, transientStreak = streak, kind = kind)
-            else failure(state.copy(transientStreak = streak), Kind.ACCESS, now, random = random).copy(kind = Kind.TRANSIENT)
+            else step(state.copy(transientStreak = streak), Kind.ACCESS, now, random = random).copy(kind = Kind.TRANSIENT)
         }
         Kind.ACCESS -> {
             val days = ACCESS_DAYS[state.accessStep.coerceAtMost(ACCESS_DAYS.lastIndex)]

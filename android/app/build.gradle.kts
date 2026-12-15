@@ -11,15 +11,19 @@ plugins {
 val localSettings = Properties().apply {
     rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
-val momoxToken = providers.environmentVariable("MOMOX_API_TOKEN").orNull ?: localSettings.getProperty("momox.apiToken", "")
+// Public APKs: -PpublicBuild=true ignores every access value from the environment and local.properties.
+val publicBuild = providers.gradleProperty("publicBuild").orNull == "true"
+fun access(env: String, property: String): String =
+    if (publicBuild) "" else providers.environmentVariable(env).orNull ?: localSettings.getProperty(property, "")
+val momoxToken = access("MOMOX_API_TOKEN", "momox.apiToken")
 // Private builds only; public release APKs are built with an empty key like the Momox token.
-val googleBooksKey = providers.environmentVariable("GOOGLE_BOOKS_API_KEY").orNull ?: localSettings.getProperty("googleBooks.apiKey", "")
+val googleBooksKey = access("GOOGLE_BOOKS_API_KEY", "googleBooks.apiKey")
 // eBay price hint (Browse API): private builds only; empty values switch the feature off completely.
-val ebayAppId = providers.environmentVariable("EBAY_APP_ID").orNull ?: localSettings.getProperty("ebay.appId", "")
-val ebayCertId = providers.environmentVariable("EBAY_CERT_ID").orNull ?: localSettings.getProperty("ebay.certId", "")
+val ebayAppId = access("EBAY_APP_ID", "ebay.appId")
+val ebayCertId = access("EBAY_CERT_ID", "ebay.certId")
 // booklooker REST API key: private builds only; it can also be entered on the device under Zugänge.
-val booklookerKey = providers.environmentVariable("BOOKLOOKER_API_KEY").orNull ?: localSettings.getProperty("booklooker.apiKey", "")
-if (momoxToken.isNotBlank() || googleBooksKey.isNotBlank() || ebayAppId.isNotBlank() || booklookerKey.isNotBlank())
+val booklookerKey = access("BOOKLOOKER_API_KEY", "booklooker.apiKey")
+if (momoxToken.isNotBlank() || googleBooksKey.isNotBlank() || ebayAppId.isNotBlank() || ebayCertId.isNotBlank() || booklookerKey.isNotBlank())
     logger.lifecycle("Hinweis: Dieser Build enthält private Zugangswerte (Momox/Google Books/eBay/booklooker). Die APK nicht weitergeben oder veröffentlichen.")
 
 android {

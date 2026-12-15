@@ -13,6 +13,7 @@ class ExternalLinksTest {
     @Test fun directPagesWithIsbn() {
         assertEquals("https://www.momox.de/offer/$isbn", ExternalLinks.forSource("momox", "Momox", isbn, null, null)!!.url)
         assertEquals("https://bookbot.de/p/q/$isbn", ExternalLinks.forSource("bookbot", "Bookbot", isbn, null, null)!!.url)
+        assertEquals("https://getbuono.com/b/$isbn", ExternalLinks.forSource("buono", "BUONO", isbn, null, null)!!.url)
         assertFalse(ExternalLinks.forSource("momox", "Momox", isbn, null, null)!!.copyIsbn)
     }
 

@@ -19,14 +19,18 @@ kein Ersatz für die noch offenen Review-Arbeiten.
 
 ## Öffentliche Artefakte
 
-Im Verzeichnis `android` den Zugang explizit leeren, auch wenn er lokal gesetzt ist:
+Im Verzeichnis `android` alle Zugänge ausschalten, auch wenn sie lokal gesetzt sind
+(`publicBuild` ignoriert Umgebung und `local.properties` für Momox, Google Books, eBay App ID,
+eBay Cert ID und booklooker):
 
 ```sh
-MOMOX_API_TOKEN= GOOGLE_BOOKS_API_KEY= ./gradlew assembleDebug
+./gradlew -PpublicBuild=true clean assembleDebug
 ```
 
-Anschließend den leeren Token und den leeren Google-Books-Schlüssel im generierten BuildConfig und im entpackten APK
-prüfen. Ein lokal konfigurierter Zugang ist in einer APK extrahierbar. Kein privates
+Anschließend im generierten BuildConfig und im entpackten APK prüfen, dass alle fünf Werte
+(`MOMOX_API_TOKEN`, `GOOGLE_BOOKS_API_KEY`, `EBAY_APP_ID`, `EBAY_CERT_ID`, `BOOKLOOKER_API_KEY`) leer sind:
+`grep -cE '(MOMOX_API_TOKEN|GOOGLE_BOOKS_API_KEY|EBAY_APP_ID|EBAY_CERT_ID|BOOKLOOKER_API_KEY) = "[^"]' app/build/generated/source/buildConfig/debug/de/buchradar/app/BuildConfig.java`
+muss `0` liefern. Ein lokal konfigurierter Zugang ist in einer APK extrahierbar. Kein privates
 APK hochladen. Bis zur Produktionssignierung ausschließlich als **Testversion**
 kennzeichnen; derselbe lokale Testschlüssel ermöglicht Updates, andere Schlüssel
 nicht. Vor Signierungswechsel Bücherliste exportieren. Keystore privat sichern.

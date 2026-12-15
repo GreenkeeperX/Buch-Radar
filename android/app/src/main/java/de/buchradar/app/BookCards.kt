@@ -109,7 +109,7 @@ internal fun ListOverview(title: String, totals: BookListTotals, showValue: Bool
             Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                 Text(formatEuro(totals.availableValueCents), style = MaterialTheme.typography.titleLarge,
                     color = status.success, fontWeight = FontWeight.Bold)
-                Text("Ankauf für ${totals.availableCount} ${if (totals.availableCount == 1) "Buch" else "Bücher"}",
+                Text("Momox-Ankauf für ${totals.availableCount} ${if (totals.availableCount == 1) "Buch" else "Bücher"}",
                     style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (onSell != null) FilledTonalButton(onClick = onSell, modifier = Modifier.padding(start = 8.dp).heightIn(min = ActionButtonHeight)) {
@@ -347,7 +347,7 @@ internal fun BestPriceMark(best: de.buchradar.app.domain.BestPrice.Status, long:
     val dark = androidx.compose.foundation.isSystemInDarkTheme()
     val gold = if (dark) androidx.compose.ui.graphics.Color(0xFFF2C14E) else androidx.compose.ui.graphics.Color(0xFF8A6200)
     val text = when {
-        best.atBest -> "★ Bestpreis"
+        best.atBest -> if (long) "★ Momox-Bestpreis" else "★ Bestpreis"
         long -> "${formatEuro(best.belowCents.toLong())} unter Momox-Bestpreis vom ${java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.GERMANY).format(java.util.Date(best.bestAt))} (${formatEuro(best.bestCents.toLong())})"
         else -> "unter Bestpreis"
     }
@@ -416,7 +416,7 @@ internal fun NotYetAsked(total: Int, onOpen: () -> Unit) {
     val rows by de.buchradar.app.data.BuchRadarDatabase.get(context).bookDao().observeEverAsked()
         .collectAsState(initial = null as List<de.buchradar.app.data.SourceCount>?)
     val ever = rows?.groupBy { if (it.source.startsWith("wzm-")) "werzahltmehr" else it.source }?.mapValues { (_, r) -> r.maxOf { it.books } } ?: return
-    val switchedOn = de.buchradar.app.network.Buyers.all.filter { BooklookerRefresh.enabled(context, it) }.map { it.id } + "momox"
+    val switchedOn = de.buchradar.app.network.Buyers.all.filter { BooklookerRefresh.enabled(context, it) && BooklookerRefresh.fetches(context, it) }.map { it.id } + "momox"
     val missing = switchedOn.maxOfOrNull { id -> maxOf(0, total - (ever[id] ?: 0)) } ?: 0
     if (missing < 10 && missing * 10 < total) return
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Quellen in den Einstellungen ansehen", onClick = onOpen),

@@ -156,17 +156,21 @@ fun ExternalLinkDialog(link: de.buchradar.app.domain.ExternalLinks.Link, isbn: S
 @Composable
 fun ExternalLinkDialog(name: String, url: String, copyText: String?, onDismiss: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val open = {
+        if (copyText != null) {
+            val clip = context.getSystemService(android.content.ClipboardManager::class.java)
+            clip?.setPrimaryClip(android.content.ClipData.newPlainText("ISBN", copyText))
+        }
+        runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+        onDismiss()
+    }
+    // Setting "Vor dem Öffnen von Webseiten nachfragen" (Darstellung, on by default).
+    val ask = remember { context.getSharedPreferences("buchradar_settings", android.content.Context.MODE_PRIVATE).getBoolean("ask_before_web", true) }
+    if (!ask) { androidx.compose.runtime.LaunchedEffect(url) { open() }; return }
     AlertDialog(onDismissRequest = onDismiss, title = { Text("Seite von $name öffnen?") }, text = {
         Text("Du verlässt dafür die App." + if (copyText != null) " Die ISBN liegt dann in der Zwischenablage, auf der Seite einfach einfügen." else "")
     }, confirmButton = {
-        TextButton(onClick = {
-            if (copyText != null) {
-                val clip = context.getSystemService(android.content.ClipboardManager::class.java)
-                clip?.setPrimaryClip(android.content.ClipData.newPlainText("ISBN", copyText))
-            }
-            runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
-            onDismiss()
-        }) { Text("Öffnen") }
+        TextButton(onClick = open) { Text("Öffnen") }
     }, dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } })
 }
 
