@@ -160,7 +160,7 @@ object BooklookerRefresh {
                 if (offers.size < batch.size) return true
             }
         } catch (stop: SourceStop) {
-            AppLog.add(context, "${stop.message}; Pause"); return false
+            AppLog.add(context, "${stop.message}" + if (stop.pauseMillis > 0) "; Pause" else ""); return false
         }
         dao.pruneHistory(); AppLog.add(context, "${buyer.label}: ${due.size} Bücher abgefragt")
         return false
@@ -201,7 +201,7 @@ object BooklookerRefresh {
                 }
                 dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = at, status = "CHECKED", priceCents = null, offers = kept.size, source = WerzahltmehrSource.ID))
             }
-        } catch (stop: SourceStop) { AppLog.add(context, "${stop.message}; Pause"); return false } ?: return false
+        } catch (stop: SourceStop) { AppLog.add(context, "${stop.message}" + if (stop.pauseMillis > 0) "; Pause" else ""); return false } ?: return false
         dao.pruneHistory(); AppLog.add(context, "Werzahltmehr: $done von ${results.size.coerceAtLeast(done)} Büchern mit Antwort")
         return due.size > done
     }
@@ -219,7 +219,7 @@ object BooklookerRefresh {
         var done = 0
         for ((book, key) in due.take(KleinanzeigenSource.batch)) {
             val summary = try { KleinanzeigenSource.search(context, key, book.isbn.takeIf(String::isNotBlank), book.title, book.author) }
-                catch (stop: SourceStop) { AppLog.add(context, "${stop.message}; Pause"); return false }
+                catch (stop: SourceStop) { AppLog.add(context, "${stop.message}" + if (stop.pauseMillis > 0) "; Pause" else ""); return false }
             dao.insertHistory(CheckHistory(isbn = key, checkedAt = System.currentTimeMillis(), status = if (summary == null || summary.count == 0) "NO_OFFERS" else "OFFERS",
                 priceCents = summary?.minCents?.takeIf { summary.count > 0 }, offers = summary?.count ?: 0, source = CheckHistory.SOURCE_KLEINANZEIGEN, detail = summary?.encode()))
             done++
@@ -237,7 +237,7 @@ object BooklookerRefresh {
             .filter { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it) == it }
         var done = 0
         for (isbn in due.take(BuonoSource.batch)) {
-            val offers = try { BuonoSource.lookup(context, isbn) } catch (stop: SourceStop) { AppLog.add(context, "${stop.message}; Pause"); return false } ?: return true
+            val offers = try { BuonoSource.lookup(context, isbn) } catch (stop: SourceStop) { AppLog.add(context, "${stop.message}" + if (stop.pauseMillis > 0) "; Pause" else ""); return false } ?: return true
             val used = offers.filter { it.used }
             dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = System.currentTimeMillis(), status = if (used.isEmpty()) "NO_OFFERS" else "OFFERS",
                 priceCents = used.minOfOrNull { it.cents }, offers = used.size, source = BuonoSource.id, detail = de.buchradar.app.network.Buono.encode(offers)))
@@ -274,7 +274,7 @@ object BooklookerRefresh {
                     if (now != null && now.soldAt == null && !fresh) dao.insertHistory(ebayRow(isbn, ebay.summary(isbn, now.title, now.author)))
                 }
             } catch (error: kotlinx.coroutines.CancellationException) { throw error }
-                catch (stop: SourceStop) { AppLog.add(context, "${stop.message}; Pause"); return false }
+                catch (stop: SourceStop) { AppLog.add(context, "${stop.message}" + if (stop.pauseMillis > 0) "; Pause" else ""); return false }
                 catch (error: Exception) { AppLog.add(context, "eBay: Abfrage fehlgeschlagen (${error.javaClass.simpleName}); später erneut"); return false }
             // Skipped: the details screen is asking for this book right now and stores its answer.
             if (asked) done++
@@ -300,7 +300,7 @@ object BooklookerRefresh {
             .filter { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it) == it }
         var done = 0
         for (isbn in due.take(BookbotSource.batch)) {
-            val e = try { BookbotSource.estimate(context, isbn) } catch (stop: SourceStop) { AppLog.add(context, "${stop.message}; Pause"); return false } ?: return true
+            val e = try { BookbotSource.estimate(context, isbn) } catch (stop: SourceStop) { AppLog.add(context, "${stop.message}" + if (stop.pauseMillis > 0) "; Pause" else ""); return false } ?: return true
             dao.insertHistory(CheckHistory(isbn = isbn, checkedAt = System.currentTimeMillis(), status = if (e.want) "ESTIMATE" else "NOT_BUYING",
                 priceCents = e.minCents, source = BookbotSource.id, detail = de.buchradar.app.network.Bookbot.encode(e)))
             done++
@@ -320,7 +320,7 @@ object BooklookerRefresh {
             val answer = try {
                 BooklookerSource.overview(context, isbn)
             } catch (stop: SourceStop) {
-                AppLog.add(context, "${stop.message}; Pause")
+                AppLog.add(context, "${stop.message}" + if (stop.pauseMillis > 0) "; Pause" else "")
                 return false
             } ?: return index < due.size
             val overview = answer.value
@@ -341,7 +341,7 @@ object BooklookerRefresh {
         for (book in due.take(NO_ISBN_PER_RUN)) {
             if (System.currentTimeMillis() > deadline) return true
             val answer = try { BooklookerSource.search(context, book.title!!, book.author!!, maxWaitMillis = 60_000L) }
-                catch (stop: SourceStop) { AppLog.add(context, "${stop.message}; Pause"); return false } ?: return true
+                catch (stop: SourceStop) { AppLog.add(context, "${stop.message}" + if (stop.pauseMillis > 0) "; Pause" else ""); return false } ?: return true
             answer.code?.let { AppLog.add(context, "booklooker-Suche: Antwort ohne Trefferliste (${it.take(120)}), als keine Treffer gewertet") }
             val hits = answer.value ?: continue
             val matches = Booklooker.similar(book.title, book.author, hits)

@@ -28,8 +28,13 @@ object SourceGuard {
         if (lifted) SourceHealth.success(context, id)
     }
 
-    /** Records the failure and returns the exception that ends this source's current run. */
+    /**
+     * Records the failure and returns the exception that ends this source's current run. A network failure while the
+     * phone itself has no working internet (night, dead spot, Wi-Fi without internet) is no failure of the source: it
+     * ends the run but counts towards no pause.
+     */
     fun fail(context: Context, id: String, kind: SourceBackoff.Kind, text: String, retryAfterSeconds: Long? = null): SourceStop {
+        if (kind == SourceBackoff.Kind.TRANSIENT && !phoneOnline(context)) return SourceStop("$id: Handy ohne Internet, zählt nicht als Störung", 0)
         val next = synchronized(lock) {
             SourceBackoff.failure(state(context, id), kind, System.currentTimeMillis(), retryAfterSeconds, Math.random())
                 .also { prefs(context).edit().putString("${id}_backoff", SourceBackoff.encode(it)).apply() }
@@ -37,6 +42,14 @@ object SourceGuard {
         SourceHealth.failure(context, id, if (kind == SourceBackoff.Kind.FORMAT) "Format geändert ($text)" else text)
         return SourceStop("$id: $text", (next.pausedUntil - System.currentTimeMillis()).coerceAtLeast(0))
     }
+
+    /** True when Android has a network it checked for working internet; unknown counts as online. */
+    fun phoneOnline(context: Context): Boolean = runCatching {
+        val cm = context.applicationContext.getSystemService(android.net.ConnectivityManager::class.java)
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return@runCatching false) ?: return@runCatching false
+        caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }.getOrDefault(true)
 
     /** "Jetzt erneut versuchen": lifts the pause, keeps the step so a repeated failure waits longer again. */
     fun resume(context: Context, id: String) {
