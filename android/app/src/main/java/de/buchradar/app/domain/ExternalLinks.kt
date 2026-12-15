@@ -4,7 +4,7 @@ import java.text.Normalizer
 import java.util.Locale
 
 /**
- * Public pages to look at a book at a source, checked 01.12.2026 with ISBN 9783551354013. Where a page cannot take
+ * Public pages to look at a book at a source, checked 01.12.2026 with ISBN 9783551354013 (BUONO book page 15.12.2026). Where a page cannot take
  * the ISBN from its address, the app opens the page and puts the ISBN on the clipboard ([copyIsbn]). No login,
  * basket or tracking parameters; marketplaces open their search, never a single ad.
  */
@@ -36,7 +36,7 @@ object ExternalLinks {
             key == "studibuch" -> Link(name, "https://verkauf.studibuch.de/", true)
             key == "zoxs" -> Link(name, "https://www.zoxs.de/verkaufen/buecher-ankauf.html", true)
             key == "1000books" -> Link(name, "https://ankauf.1000books.de/", true)
-            key == "buono" -> Link(name, "https://getbuono.com/", true)
+            key == "buono" -> Link(name, "https://getbuono.com/b/$isbn", false)
             key == "bonavendi" -> Link(name, "https://www.bonavendi.de/verkaufen/buecher/", true)
             // Buyers only known through Werzahltmehr: its comparison shows them.
             source.startsWith("wzm-") -> Link("Werzahltmehr", bulk.getValue("werzahltmehr"), true, bulkPage = true)
