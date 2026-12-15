@@ -56,6 +56,10 @@ object Buono {
     fun fallbackDue(failingSince: Long?, lastTry: Long, now: Long) =
         failingSince != null && now - failingSince >= FALLBACK_AFTER && now - lastTry >= FALLBACK_AFTER
 
+    /** While the book page works, the Vinted part of the former search is tested once a week; while it answers, it is asked per book. */
+    const val VINTED_TEST_EVERY = 7 * 24 * 60 * 60 * 1000L
+    fun vintedDue(open: Boolean, lastTest: Long, now: Long) = open || now - lastTest >= VINTED_TEST_EVERY
+
     /** "count|minUsedCents|retailers" for the details line. */
     fun encode(offers: List<Offer>): String = "${offers.count { it.used }}|${offers.filter { it.used }.minOfOrNull { it.cents } ?: 0}|" +
         offers.filter { it.used }.map { it.retailer.substringBefore(" (") }.distinct().take(3).joinToString(", ")
@@ -83,7 +87,8 @@ object BuonoSource : BuyerSource {
     /**
      * All offers of the book page for one ISBN (empty when BUONO does not know the book); null when paused or busy.
      * When the book page has failed for a day, the former search is tried once a day as a test; its failure counts
-     * toward no pause, so it never slows the book page down.
+     * toward no pause, so it never slows the book page down. While the book page works, Vinted is added when its
+     * former query answers again (tested weekly).
      */
     suspend fun lookup(context: Context, isbn: String): List<Buono.Offer>? {
         val request = Request.Builder().url("https://getbuono.com/b/$isbn").header("User-Agent", UA).header("Accept", "text/html").build()
@@ -99,19 +104,33 @@ object BuonoSource : BuyerSource {
         } ?: return null
         prefs(context).edit().remove("buono_page_failing_since").apply()
         SourceGuard.ok(context, id)
-        return Buono.page(page, isbn)
+        return Buono.page(page, isbn) + listOfNotNull(vintedExtra(context, isbn))
     }
 
-    /** Honest requests to the former search and its Vinted part; null when neither answers. Failures are only logged. */
-    private suspend fun searchFallback(context: Context, isbn: String): List<Buono.Offer>? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        fun get(url: String): String? = try {
+    /** Vinted offer from the former search while it answers again; tested once a week otherwise. Never pauses BUONO. */
+    private suspend fun vintedExtra(context: Context, isbn: String): Buono.Offer? {
+        val p = prefs(context); val now = System.currentTimeMillis(); val open = p.getBoolean("buono_vinted_open", false)
+        if (!Buono.vintedDue(open, p.getLong("buono_vinted_test", 0L), now)) return null
+        val body = fetch("https://getbuono.com/search/vinted/$isbn")?.takeIf { "\"offer\"" in it }
+        p.edit().putLong("buono_vinted_test", now).putBoolean("buono_vinted_open", body != null).apply()
+        if (body != null && !open) de.buchradar.app.AppLog.add(context, "BUONO: Vinted-Abfrage antwortet wieder")
+        if (body == null && open) de.buchradar.app.AppLog.add(context, "BUONO: Vinted-Abfrage wieder gesperrt; nächster Test in einer Woche")
+        return body?.let(Buono::vinted)
+    }
+
+    private suspend fun fetch(url: String): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        try {
             client.newCall(Request.Builder().url(url).header("User-Agent", UA).header("Accept", "application/json").build()).execute()
                 .use { if (it.isSuccessful) it.body?.string() else null }
         } catch (_: java.io.IOException) { null }
-        val shops = get("https://getbuono.com/search?q=$isbn")?.takeIf { "\"results\"" in it }?.let { Buono.search(it, isbn) }
-        val vinted = get("https://getbuono.com/search/vinted/$isbn")?.let(Buono::vinted)
+    }
+
+    /** Honest requests to the former search and its Vinted part; null when neither answers. Failures are only logged. */
+    private suspend fun searchFallback(context: Context, isbn: String): List<Buono.Offer>? {
+        val shops = fetch("https://getbuono.com/search?q=$isbn")?.takeIf { "\"results\"" in it }?.let { Buono.search(it, isbn) }
+        val vinted = fetch("https://getbuono.com/search/vinted/$isbn")?.let(Buono::vinted)
         val offers = if (shops == null && vinted == null) null else shops.orEmpty() + listOfNotNull(vinted)
         de.buchradar.app.AppLog.add(context, if (offers != null) "BUONO: Buchseite gestört, Suche antwortet als Ausweichweg" else "BUONO: Buchseite gestört, Ausweich-Suche ebenfalls nicht verfügbar")
-        offers
+        return offers
     }
 }

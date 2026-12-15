@@ -37,4 +37,11 @@ class BuonoTest {
         assertEquals(true, Buono.fallbackDue(9 * day, 0, 10 * day))         // failing for a day
         assertEquals(false, Buono.fallbackDue(5 * day, 10 * day - 60_000, 10 * day)) // tried a minute ago
     }
+
+    @Test fun vintedIsTestedWeeklyAndAskedWhileOpen() {
+        val week = Buono.VINTED_TEST_EVERY
+        assertEquals(true, Buono.vintedDue(false, 0, 10 * week))
+        assertEquals(false, Buono.vintedDue(false, 10 * week - 1_000, 10 * week))
+        assertEquals(true, Buono.vintedDue(true, 10 * week - 1_000, 10 * week))
+    }
 }
