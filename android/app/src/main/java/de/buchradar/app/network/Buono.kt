@@ -35,6 +35,24 @@ object Buono {
         return Offer(seller, cents, (m["itemCondition"] as? String)?.contains("UsedCondition") == true)
     }
 
+    /** Offers of the former /search answer for exactly this ISBN-13 (only the rare fallback test asks it). */
+    fun search(body: String?, isbn: String): List<Offer> {
+        val results = runCatching { adapter.fromJson(body.orEmpty()) }.getOrNull()?.get("results") as? List<*> ?: return emptyList()
+        return results.mapNotNull { it as? Map<*, *> }.filter { BookIdentity.canonicalIsbn(it["isbn"]?.toString()) == isbn }
+            .flatMap { (it["offers"] as? List<*>).orEmpty().mapNotNull { o -> (o as? Map<*, *>)?.let(::searchOffer) } }
+    }
+
+    private fun searchOffer(m: Map<*, *>): Offer? {
+        val cents = ((m["eur"] ?: m["price"]) as? Number)?.toDouble()?.times(100)?.roundToInt()?.takeIf { it > 0 } ?: return null
+        if (m["eur"] == null && (m["currency"] as? String)?.uppercase() != "EUR") return null
+        return Offer((m["retailer"] as? String)?.take(40) ?: "?", cents, (m["condition"] as? String)?.lowercase()?.contains("used") == true)
+    }
+
+    /** The search is tried only after the book page has failed for [FALLBACK_AFTER], and then at most once per [FALLBACK_AFTER]. */
+    const val FALLBACK_AFTER = 24 * 60 * 60 * 1000L
+    fun fallbackDue(failingSince: Long?, lastTry: Long, now: Long) =
+        failingSince != null && now - failingSince >= FALLBACK_AFTER && now - lastTry >= FALLBACK_AFTER
+
     /** "count|minUsedCents|retailers" for the details line. */
     fun encode(offers: List<Offer>): String = "${offers.count { it.used }}|${offers.filter { it.used }.minOfOrNull { it.cents } ?: 0}|" +
         offers.filter { it.used }.map { it.retailer.substringBefore(" (") }.distinct().take(3).joinToString(", ")
@@ -57,11 +75,37 @@ object BuonoSource : BuyerSource {
     override fun pausedUntil(context: Context) = http.pausedUntil(context)
     override suspend fun offers(context: Context, isbns: List<String>): Map<String, Rebuy.Offer>? = null
 
-    /** All offers of the book page for one ISBN (empty when BUONO does not know the book); null when paused or busy. */
+    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("buchradar_diagnostics", Context.MODE_PRIVATE)
+
+    /**
+     * All offers of the book page for one ISBN (empty when BUONO does not know the book); null when paused or busy.
+     * When the book page has failed for a day, the former search is tried once a day as a test; its failure counts
+     * toward no pause, so it never slows the book page down.
+     */
     suspend fun lookup(context: Context, isbn: String): List<Buono.Offer>? {
         val request = Request.Builder().url("https://getbuono.com/b/$isbn").header("User-Agent", UA).header("Accept", "text/html").build()
-        val page = http.call(context, client, request, missingCodes = setOf(404)) ?: return null
+        val page = try { http.call(context, client, request, missingCodes = setOf(404)) } catch (stop: SourceStop) {
+            val p = prefs(context); val now = System.currentTimeMillis()
+            if (!p.contains("buono_page_failing_since")) p.edit().putLong("buono_page_failing_since", now).apply()
+            val since = p.getLong("buono_page_failing_since", now)
+            if (Buono.fallbackDue(since, p.getLong("buono_search_try", 0L), now)) {
+                p.edit().putLong("buono_search_try", now).apply()
+                searchFallback(context, isbn)?.let { return it }
+            }
+            throw stop
+        } ?: return null
+        prefs(context).edit().remove("buono_page_failing_since").apply()
         SourceGuard.ok(context, id)
         return Buono.page(page, isbn)
+    }
+
+    /** One honest request to the former search; null on any failure, which is only logged. */
+    private suspend fun searchFallback(context: Context, isbn: String): List<Buono.Offer>? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val request = Request.Builder().url("https://getbuono.com/search?q=$isbn").header("User-Agent", UA).header("Accept", "application/json").build()
+        val body = try { client.newCall(request).execute().use { if (it.isSuccessful) it.body?.string() else null } }
+            catch (_: java.io.IOException) { null }
+        val offers = body?.takeIf { "\"results\"" in it }?.let { Buono.search(it, isbn) }
+        de.buchradar.app.AppLog.add(context, if (offers != null) "BUONO: Buchseite gestört, Suche antwortet als Ausweichweg" else "BUONO: Buchseite gestört, Ausweich-Suche ebenfalls nicht verfügbar")
+        offers
     }
 }

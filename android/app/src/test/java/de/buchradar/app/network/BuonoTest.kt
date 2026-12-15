@@ -20,4 +20,18 @@ class BuonoTest {
         assertEquals(emptyList<Buono.Offer>(), Buono.page("", isbn))
         assertEquals("Bei BUONO derzeit keine gebrauchten Angebote.", Buono.detail(Buono.encode(emptyList())))
     }
+
+    @Test fun formerSearchAnswerStillReadable() {
+        val body = """{"results":[{"isbn":"$isbn","offers":[{"retailer":"Shop A","price":3.46,"currency":"EUR","eur":3.46,"condition":"used"},
+            {"retailer":"Shop B","price":6.99,"currency":"EUR","eur":6.99,"condition":"new"}]},{"isbn":"9780140328721","offers":[{"retailer":"X","eur":1.0,"condition":"used"}]}]}"""
+        assertEquals(listOf(346 to true, 699 to false), Buono.search(body, isbn).map { it.cents to it.used })
+    }
+
+    @Test fun searchIsTriedOnlyAfterADayOfFailuresAndOncePerDay() {
+        val day = Buono.FALLBACK_AFTER
+        assertEquals(false, Buono.fallbackDue(null, 0, 10 * day))           // book page works
+        assertEquals(false, Buono.fallbackDue(10 * day - 1, 0, 10 * day))   // failing for a moment only
+        assertEquals(true, Buono.fallbackDue(9 * day, 0, 10 * day))         // failing for a day
+        assertEquals(false, Buono.fallbackDue(5 * day, 10 * day - 60_000, 10 * day)) // tried a minute ago
+    }
 }
