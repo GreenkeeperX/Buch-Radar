@@ -25,6 +25,9 @@ class BuonoTest {
         val body = """{"results":[{"isbn":"$isbn","offers":[{"retailer":"Shop A","price":3.46,"currency":"EUR","eur":3.46,"condition":"used"},
             {"retailer":"Shop B","price":6.99,"currency":"EUR","eur":6.99,"condition":"new"}]},{"isbn":"9780140328721","offers":[{"retailer":"X","eur":1.0,"condition":"used"}]}]}"""
         assertEquals(listOf(346 to true, 699 to false), Buono.search(body, isbn).map { it.cents to it.used })
+        val vinted = Buono.vinted("""{"offer":{"retailer":"Vinted (P2P)","price":2.28,"currency":"EUR","eur":2.28,"url":"u","condition":"used"}}""")!!
+        assertEquals(228 to true, vinted.cents to vinted.used)
+        assertEquals(null, Buono.vinted("{}"))
     }
 
     @Test fun searchIsTriedOnlyAfterADayOfFailuresAndOncePerDay() {
