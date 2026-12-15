@@ -87,7 +87,7 @@ object EbayPriceHint {
         if (summary.count < MIN_COMPARABLE) return if (momoxOfferCents == null)
             (if (summary.byTitle) "Bei eBay vereinzelt ähnlich angeboten." else "Bei eBay vereinzelt angeboten.") + stand else null
         if (summary.lowCents < (momoxOfferCents ?: 0) + MIN_GAP_CENTS) return null
-        return "Bei eBay gebraucht ${summary.count} Angebote ab etwa ${euro(summary.lowCents / 100 * 100)} mit Versand ($kind).$stand Woanders anbieten lohnt sich vielleicht."
+        return "Bei eBay gebraucht ${summary.count} Angebote ab etwa ${euro(summary.lowCents / 100 * 100)} ohne Versand ($kind).$stand Woanders anbieten lohnt sich vielleicht."
     }
 
     /** Ask eBay only for books with an ISBN that Momox does not buy or pays little for (below 3 €). */

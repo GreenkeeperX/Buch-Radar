@@ -108,6 +108,11 @@ object BooklookerRefresh {
             BuchRadarDatabase.get(context).bookDao().deleteSource("studibuch")
             diagnostics.edit().putBoolean("studibuch_sign_fix", true).apply()
         }
+        // Test builds of 15.12.2026 stored eBay prices with shipping; dropped once and fetched again without it.
+        if (!diagnostics.getBoolean("ebay_without_shipping", false)) {
+            BuchRadarDatabase.get(context).bookDao().deleteSource(CheckHistory.SOURCE_EBAY)
+            diagnostics.edit().putBoolean("ebay_without_shipping", true).apply()
+        }
         // Different platforms do not compete, so each source runs in its own coroutine with its own limits (gap, batch,
         // backoff stay unchanged). At most PARALLEL sources at once keeps the phone's connection calm.
         val jobs = mutableListOf<Pair<String, suspend () -> Boolean>>()

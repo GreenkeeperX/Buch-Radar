@@ -293,7 +293,7 @@ nach Messung an freigegebenen Scanbeispielen als bestätigt.
 
 - **eBay (Browse API, Production, EBAY_DE, Stand 15.12.2026):** Token per Client-Credentials
   (2 h gültig, wiederverwendet, bei 401 einmal neu), Suche nach ISBN, nur gebraucht,
-  Festpreis, Verkäufer in Deutschland; Preis mit Versand. Ohne Angebote zur ISBN einmal
+  Festpreis, Verkäufer in Deutschland; Artikelpreis ohne Versand wie bei den anderen Marktplätzen. Ohne Angebote zur ISBN einmal
   Titelsuche (Titelwörter und Nachname im Angebotstitel, ohne Konvolute, Lektürehilfen,
   Hörbücher), markiert als „Ausgabe nicht sicher gleich“. Gespeichert wie die anderen
   Marktplätze in `check_history` (nur ISBN, Preis, Anzahl, Datum), Anzeige mit „Stand“.

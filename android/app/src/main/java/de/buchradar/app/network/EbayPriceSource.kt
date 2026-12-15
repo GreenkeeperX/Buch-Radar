@@ -57,7 +57,7 @@ interface EbayApi {
 
 /**
  * eBay asking prices for one ISBN-13 (Browse API, Production, EBAY_DE, used, fixed price, sellers in Germany), as
- * price plus shipping. Off without an app id and cert id: then it makes no network calls at all. Without usable
+ * item prices without shipping. Off without an app id and cert id: then it makes no network calls at all. Without usable
  * offers for the exact ISBN it searches by title and author once; such a summary is marked [EbayPriceHint.Summary.byTitle]
  * because the edition is not certainly the same. Nothing is cached here: the regular check stores each result in the
  * check history like the other marketplaces (only ISBN, price, number of offers and date; no sellers, no listings).
@@ -95,7 +95,7 @@ class EbayPriceSource(
     }
 
     /**
-     * Summary of used-book asking prices in euro including shipping, or null when off or nothing comparable is offered.
+     * Summary of used-book asking prices in euro without shipping, or null when off or nothing comparable is offered.
      * Any failure (timeout, no connection, 401 twice, 429, 5xx) throws through [guard] and is never "no offers".
      * Cancellation propagates.
      */
@@ -190,18 +190,14 @@ class EbayPriceSource(
         }
 
         /**
-         * Price plus shipping in cents for comparable fixed-price offers in euro. An offer counts only with a known
-         * shipping cost in euro (0 for free shipping); calculated or missing shipping would understate the price.
+         * Item price in cents for comparable fixed-price offers in euro, without shipping, like booklooker, BUONO and
+         * Kleinanzeigen: a seller sets the price and charges shipping on top.
          */
         fun prices(items: List<EbayItem>): List<Int> = items
             .filter { it.price?.currency == "EUR" && (it.buyingOptions == null || "FIXED_PRICE" in it.buyingOptions) }
             .filter { it.itemLocation?.country == null || it.itemLocation.country == "DE" }
             .mapNotNull { item ->
-                val price = cents(item.price)?.takeIf { it > 0 } ?: return@mapNotNull null
-                // The cheapest delivery with a known euro cost (0 for free shipping).
-                val shipping = item.shippingOptions.orEmpty().mapNotNull { it.shippingCost?.takeIf { c -> c.currency == "EUR" }?.let(::cents) }
-                    .minOrNull() ?: return@mapNotNull null
-                (price.toLong() + shipping).takeIf { it <= 10_000_00 }?.toInt()
+                cents(item.price)?.takeIf { it in 1..10_000_00 }
             }
 
         /** Readable listing amount: a currency and a value between 0 and 100 000. */

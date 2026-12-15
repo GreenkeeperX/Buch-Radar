@@ -58,7 +58,7 @@ class EbayPriceHintTest {
 
     @Test fun hintNamesLowerQuartileOnlyWithAClearGap() {
         val summary = EbayPriceHint.Summary(6, 1_250, 1_600, 1_400)
-        assertEquals("Bei eBay gebraucht 6 Angebote ab etwa 12 € mit Versand (Angebotspreise). Woanders anbieten lohnt sich vielleicht.",
+        assertEquals("Bei eBay gebraucht 6 Angebote ab etwa 12 € ohne Versand (Angebotspreise). Woanders anbieten lohnt sich vielleicht.",
             EbayPriceHint.hint(summary, null))
         assertTrue(EbayPriceHint.hint(summary, 700) != null)   // 12,50 € ≥ 7 € + 5 €
         assertNull(EbayPriceHint.hint(summary, 800))            // gap under 5 €
@@ -84,16 +84,12 @@ class EbayPriceHintTest {
         assertEquals(0, api.searches + api.tokens)
     }
 
-    @Test fun shippingIsAddedAndAuctionsAndForeignSellersAreLeftOut() {
+    @Test fun itemPriceWithoutShippingAndAuctionsAndForeignSellersAreLeftOut() {
         val prices = EbayPriceSource.prices(listOf(item("4.00", "1.80"), item("5.97", "0.00"), item("2.00", "3.00", options = listOf("AUCTION")),
-            item("25.58", "10.95", country = "GB"), item("3.10"), item("4.004", "1.005")))
-        // Without a known shipping cost an offer would look cheaper than it is; amounts round half up.
-        assertEquals(listOf(580, 597, 501), prices)
-        assertEquals(emptyList<Int>(), EbayPriceSource.prices(listOf(item("4.00", "-0.004"), item("1e999999", "1.00"), item("-3.00", "1.00"))))
-        // The cheapest delivery with a known euro cost counts, even when the first option has none.
-        val options = EbayItem(EbayPrice("4.00", "EUR"), "Gut", "Der Vorleser", listOf(EbayShipping(null, "CALCULATED"), EbayShipping(EbayPrice("2.50", "EUR"), "FIXED")),
-            listOf("FIXED_PRICE"), EbayLocation("DE"))
-        assertEquals(listOf(650), EbayPriceSource.prices(listOf(options)))
+            item("25.58", "10.95", country = "GB"), item("3.10"), item("4.005", "1.00")))
+        // Like booklooker, BUONO and Kleinanzeigen: the item price, shipping comes on top; amounts round half up.
+        assertEquals(listOf(400, 597, 310, 401), prices)
+        assertEquals(emptyList<Int>(), EbayPriceSource.prices(listOf(item("1e999999", "1.00"), item("-3.00", "1.00"), item("0.00"))))
     }
 
     @Test fun unreadableAnswersAreFailuresNotNoOffers() = runBlocking {
@@ -181,7 +177,7 @@ class EbayPriceHintTest {
         val summary = EbayPriceSource("app", "cert", lazy { api }, tokens = EbayPriceSource.TokenCache()).summary("9783257229530", "Der Vorleser: Roman", "Bernhard Schlink")!!
         assertTrue(summary.byTitle)
         assertEquals(1, summary.count) // study aid, lot and the offer without the author's name are left out
-        assertEquals(480, summary.lowCents)
+        assertEquals(300, summary.lowCents)
         assertEquals(listOf("9783257229530", "q=der vorleser schlink"), api.queries) // "Roman" is a genre word
         assertTrue(EbayPriceHint.hint(summary, null)!!.contains("ähnlich"))
     }
@@ -221,7 +217,7 @@ class EbayPriceHintTest {
 
     @Test fun hintShowsDateAndShipping() {
         val text = EbayPriceHint.hint(EbayPriceHint.Summary(6, 1_250, 1_600, 1_400), null, seenAt = 1_765_000_000_000L)!!
-        assertTrue(text, text.contains("mit Versand") && text.contains("Stand "))
+        assertTrue(text, text.contains("ohne Versand") && text.contains("Stand "))
         assertFalse(EbayPriceHint.isLot("Der Vorleser 1. Auflage"))
     }
 
