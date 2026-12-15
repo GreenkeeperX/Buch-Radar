@@ -262,15 +262,16 @@ object BooklookerRefresh {
         val latest = dao.latest(CheckHistory.SOURCE_EBAY).associate { it.isbn to it.seenAt }
         val due = Booklooker.due(books.map { it.isbn to it.soldAt }, latest, System.currentTimeMillis(), intervalMillis(context))
             .filter { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it) == it }
-        val byIsbn = books.associateBy { it.isbn }
         var done = 0
         for (isbn in due.take(EBAY_BATCH)) {
             // The details screen may have hit a limit meanwhile: honour its pause before every request.
             if (System.currentTimeMillis() < SourceGuard.pausedUntil(context, CheckHistory.SOURCE_EBAY)) break
-            val book = byIsbn[isbn]
             val asked = try {
                 de.buchradar.app.network.EbayPriceSource.alone(isbn) {
-                    dao.insertHistory(ebayRow(isbn, ebay.summary(isbn, book?.title, book?.author)))
+                    // The details screen may have stored an answer meanwhile, or the book changed.
+                    val now = dao.findByIsbn(isbn)
+                    val fresh = dao.lastHistory(isbn, CheckHistory.SOURCE_EBAY)?.let { System.currentTimeMillis() - it.seenAt < intervalMillis(context) } == true
+                    if (now != null && now.soldAt == null && !fresh) dao.insertHistory(ebayRow(isbn, ebay.summary(isbn, now.title, now.author)))
                 }
             } catch (error: kotlinx.coroutines.CancellationException) { throw error }
                 catch (stop: SourceStop) { AppLog.add(context, "${stop.message}; Pause"); return false }

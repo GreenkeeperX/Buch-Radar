@@ -88,7 +88,9 @@ object AccessCheck {
                     val json = runCatching { answerAdapter.fromJson(response.body?.string().orEmpty()) }.getOrNull()
                     val total = (json?.get("total") as? Number)?.toDouble()
                     val items = json?.get("itemSummaries") as? List<*>
-                    val valid = total != null && total >= 0 && total % 1.0 == 0.0 && (total == 0.0 || !items.isNullOrEmpty())
+                    val valid = total != null && total >= 0 && total <= Int.MAX_VALUE && total % 1.0 == 0.0 && (total == 0.0 || !items.isNullOrEmpty()) &&
+                        items.orEmpty().all { item -> (item as? Map<*, *>)?.get("price").let { p -> p is Map<*, *> &&
+                            de.buchradar.app.network.EbayPriceSource.validAmount(de.buchradar.app.network.EbayPrice(p["value"]?.toString(), p["currency"]?.toString())) } }
                     if (valid) fromHttp(response.code) else AccessCheckResult.UNCLEAR
                 }
         } catch (_: IOException) {

@@ -98,7 +98,7 @@ class EbayPriceHintTest {
 
     @Test fun unreadableAnswersAreFailuresNotNoOffers() = runBlocking {
         for (answer in listOf(EbaySearch(null, null), EbaySearch(null, 3), EbaySearch(emptyList(), 2), EbaySearch(emptyList(), -1),
-                EbaySearch(listOf(item("x", "1.00")), 1))) {
+                EbaySearch(listOf(item("x", "1.00")), 1), EbaySearch(listOf(item("-3.00", "1.00")), 1))) {
             val api = FakeApi(answer)
             val guard = Failures()
             try { EbayPriceSource("app", "cert", lazy { api }, guard = guard, tokens = EbayPriceSource.TokenCache()).summary("9780140328721", "Der Vorleser", "Schlink"); fail("$answer") }

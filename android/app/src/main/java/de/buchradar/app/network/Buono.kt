@@ -36,12 +36,16 @@ object Buono {
             val list = aggregate["offers"]
             val count = (aggregate["offerCount"] as? Number)?.toInt() ?: 0
             if (list == null) { if (count > 0) return null else continue }
-            if (list !is List<*> || list.any { it !is Map<*, *> || (it as Map<*, *>)["price"] == null }) return null
+            if (list !is List<*> || list.any { it !is Map<*, *> || !validPrice((it as Map<*, *>)["price"]) }) return null
             if (count > 0 && list.isEmpty()) return null
             offers += list.mapNotNull { (it as Map<*, *>).let(::offer) }
         }
         return offers
     }
+
+    /** A listed price must be a readable amount between 0 and 100 000; otherwise the answer is unreadable. */
+    private fun validPrice(value: Any?): Boolean =
+        value?.toString()?.toBigDecimalOrNull()?.let { it.signum() >= 0 && it <= java.math.BigDecimal(100_000) } == true
 
     private fun isBook(type: Any?): Boolean = type == "Book" || (type as? List<*>)?.contains("Book") == true
 
@@ -57,7 +61,7 @@ object Buono {
         val results = runCatching { adapter.fromJson(body.orEmpty()) }.getOrNull()?.get("results") as? List<*> ?: return null
         if (results.any { it !is Map<*, *> || (it as Map<*, *>)["isbn"] == null }) return null
         val mine = results.map { it as Map<*, *> }.filter { BookIdentity.canonicalIsbn(it["isbn"]?.toString()) == isbn }
-        if (mine.any { it["offers"] != null && (it["offers"] !is List<*> || (it["offers"] as List<*>).any { o -> o !is Map<*, *> || o["eur"] == null && o["price"] == null }) }) return null
+        if (mine.any { it["offers"] != null && (it["offers"] !is List<*> || (it["offers"] as List<*>).any { o -> o !is Map<*, *> || !validPrice(o["eur"] ?: o["price"]) }) }) return null
         return mine.flatMap { (it["offers"] as? List<*>).orEmpty().mapNotNull { o -> (o as Map<*, *>).let(::searchOffer) } }
     }
 
@@ -73,7 +77,7 @@ object Buono {
         val json = runCatching { adapter.fromJson(body.orEmpty()) }.getOrNull() ?: return null
         if (!json.containsKey("offer")) return null
         val offer = json["offer"]
-        if (offer != null && (offer !is Map<*, *> || (offer["eur"] == null && offer["price"] == null))) return null
+        if (offer != null && (offer !is Map<*, *> || !validPrice(offer["eur"] ?: offer["price"]))) return null
         return VintedAnswer((offer as? Map<*, *>)?.let(::searchOffer))
     }
 

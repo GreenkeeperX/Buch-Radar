@@ -149,7 +149,7 @@ class EbayPriceSource(
         val items = answer.itemSummaries.orEmpty()
         if (answer.total == null || answer.total < 0 || (answer.total > 0 && items.isEmpty())) throw UnreadableAnswer()
         // Every listing has a readable price; one without is a changed format, not an offer to leave out.
-        if (items.any { it.price?.value?.toBigDecimalOrNull() == null || it.price.currency.isNullOrBlank() }) throw UnreadableAnswer()
+        if (items.any { !validAmount(it.price) }) throw UnreadableAnswer()
         return items
     }
 
@@ -203,6 +203,10 @@ class EbayPriceSource(
                     .minOrNull() ?: return@mapNotNull null
                 (price.toLong() + shipping).takeIf { it <= 10_000_00 }?.toInt()
             }
+
+        /** Readable listing amount: a currency and a value between 0 and 100 000. */
+        fun validAmount(price: EbayPrice?): Boolean = !price?.currency.isNullOrBlank() &&
+            price?.value?.toBigDecimalOrNull()?.let { it.signum() >= 0 && it <= java.math.BigDecimal(100_000) } == true
 
         /** Euro amount in cents, rounded half up; null when unreadable or above 100 000 €. */
         private fun cents(price: EbayPrice?): Int? {

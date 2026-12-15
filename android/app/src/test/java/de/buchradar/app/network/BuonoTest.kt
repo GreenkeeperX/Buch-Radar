@@ -46,6 +46,8 @@ class BuonoTest {
         assertEquals(null, Buono.search("""{"results":[{"isbn":"$isbn","offers":"x"}]}""", isbn))
         assertEquals(null, Buono.vinted("""{"offer":false}"""))
         assertEquals(null, Buono.vinted("""{"offer":{}}"""))
+        assertEquals(null, Buono.vinted("""{"offer":{"eur":"unbekannt"}}"""))
+        assertEquals(null, Buono.page(ld("""{"@type":"Book","isbn":"$isbn","offers":{"offerCount":1,"offers":[{"price":"unknown","priceCurrency":"EUR"}]}}"""), isbn))
         assertEquals(null, Buono.search("""{"results":[{}]}""", isbn))
         assertEquals(null, Buono.page(ld("""{"@type":"Book","isbn":"$isbn","offers":{"offerCount":3,"offers":[]}}"""), isbn))
         assertEquals(null, Buono.page(ld("""{"@type":"Book","isbn":"$isbn","offers":{"offers":[{}]}}"""), isbn))

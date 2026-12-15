@@ -366,7 +366,8 @@ class MainActivity : ComponentActivity() {
                         val dueBuyers = de.buchradar.app.network.Buyers.all.filter { BooklookerRefresh.fetches(context, it) && BooklookerRefresh.enabled(context, it) }
                             .maxOfOrNull { maxOf(0, total - (fresh[it.id] ?: 0)) } ?: 0
                         // eBay counts due books the same way as its regular check.
-                        val ebayDue = if (!de.buchradar.app.network.EbayPriceSource.forApp(context).enabled) 0 else catchingOperation {
+                        val ebayDue = if (!de.buchradar.app.network.EbayPriceSource.forApp(context).enabled ||
+                            System.currentTimeMillis() < de.buchradar.app.network.SourceGuard.pausedUntil(context, de.buchradar.app.data.CheckHistory.SOURCE_EBAY)) 0 else catchingOperation {
                             val latest = dao.latest(de.buchradar.app.data.CheckHistory.SOURCE_EBAY).associate { it.isbn to it.seenAt }
                             de.buchradar.app.network.Booklooker.due(books.map { it.isbn to it.soldAt }, latest, System.currentTimeMillis(), BooklookerRefresh.intervalMillis(context))
                                 .count { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it) == it }
