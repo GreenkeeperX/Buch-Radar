@@ -29,7 +29,8 @@ object SourceBackoff {
         }
         Kind.TRANSIENT -> {
             val streak = state.transientStreak + 1
-            if (streak < TRANSIENT_LIMIT) state.copy(pausedUntil = 0, transientStreak = streak, kind = kind)
+            // A pause another request set meanwhile stays.
+            if (streak < TRANSIENT_LIMIT) state.copy(pausedUntil = if (state.pausedUntil > now) state.pausedUntil else 0, transientStreak = streak, kind = kind)
             else failure(state.copy(transientStreak = streak), Kind.ACCESS, now, random = random).copy(kind = Kind.TRANSIENT)
         }
         Kind.ACCESS -> {

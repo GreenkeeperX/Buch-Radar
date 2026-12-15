@@ -32,18 +32,23 @@ class SourcesLiveTest {
         AccessKeys.init(context)
         val checks = mutableListOf<Pair<String, suspend () -> Any?>>(
             "momox" to { MomoxCatalog.check(isbn).let { "${it.status} ${it.priceCents}" } },
-            "booklooker" to { BooklookerSource.overview(context, isbn)?.let { "${it.value ?: it.failure} ${it.code ?: ""}" } },
+            "booklooker" to { BooklookerSource.overview(context, isbn)?.let { if (it.value != null) "${it.value}" else "Fehler ${it.failure}" } },
             "ebay" to { EbayPriceSource.forApp(context).summary(isbn, "Harry Potter und der Stein der Weisen", "J. K. Rowling") },
             "kleinanzeigen" to { KleinanzeigenSource.search(context, isbn, isbn, "Harry Potter und der Stein der Weisen", "Rowling") },
             "buono" to { BuonoSource.lookup(context, isbn)?.size?.let { "$it Angebote" } },
             "bookbot" to { BookbotSource.estimate(context, isbn) })
         Buyers.all.filter { it !== KleinanzeigenSource && it !== BuonoSource && it !== BookbotSource }.forEach { buyer ->
-            checks += buyer.id to { buyer.offers(context, listOf(isbn))?.get(isbn) ?: "kein Ankauf/keine Antwort" }
+            checks += buyer.id to { buyer.offers(context, listOf(isbn))?.get(isbn) }
         }
+        val failed = mutableListOf<String>()
         for ((id, check) in checks) {
             val started = System.currentTimeMillis()
-            val outcome = try { "OK ${check()}" } catch (error: Exception) { "FEHLER ${error.javaClass.simpleName}: ${error.message?.take(120)}" }
+            // null: not set up, opt-in off, paused or no request made (e.g. Werzahltmehr without its own query): not "OK".
+            val outcome = try { check()?.let { "OK $it" } ?: "OHNE ABRUF/ANTWORT" }
+                catch (error: kotlinx.coroutines.CancellationException) { throw error }
+                catch (error: Exception) { failed += id; "FEHLER ${error.javaClass.simpleName}" + ((error as? retrofit2.HttpException)?.let { " HTTP ${it.code()}" } ?: "") }
             Log.i("BuchRadar.Sources", "$id: $outcome (${System.currentTimeMillis() - started} ms)")
         }
+        org.junit.Assert.assertTrue("Fehler bei: $failed", failed.isEmpty())
     }
 }

@@ -87,7 +87,7 @@ object BooklookerRefresh {
         AccessKeys.init(context)
         if (!now && !automatic(context)) return
         val lifted = SourceGuard.liftFormatPausesAfterUpdate(context, SourceHealth.SOURCES.map { it.first })
-        if (!BooklookerSource.enabled() && !anyBuyer(context)) return
+        if (!BooklookerSource.enabled() && !anyBuyer(context) && !de.buchradar.app.network.EbayPriceSource.forApp(context).enabled) return
         val builder = OneTimeWorkRequestBuilder<BooklookerWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
@@ -230,7 +230,7 @@ object BooklookerRefresh {
 
     /** BUONO: shop and Vinted asking prices per ISBN, stored like booklooker (count and cheapest used offer). */
     private suspend fun runBuono(context: Context): Boolean {
-        if (System.currentTimeMillis() < BuonoSource.pausedUntil(context)) return false
+        if (System.currentTimeMillis() < BuonoSource.pausedUntil(context) && !BuonoSource.fallbackUsable(context)) return false
         val dao = BuchRadarDatabase.get(context).bookDao()
         val latest = dao.latest(BuonoSource.id).associate { it.isbn to it.seenAt }
         val due = Booklooker.due(dao.getAll().map { it.isbn to it.soldAt }, latest, System.currentTimeMillis(), intervalMillis(context))
@@ -265,6 +265,8 @@ object BooklookerRefresh {
         val byIsbn = books.associateBy { it.isbn }
         var done = 0
         for (isbn in due.take(EBAY_BATCH)) {
+            // The details screen may have hit a limit meanwhile: honour its pause before every request.
+            if (System.currentTimeMillis() < SourceGuard.pausedUntil(context, CheckHistory.SOURCE_EBAY)) break
             val book = byIsbn[isbn]
             val summary = try { ebay.summary(isbn, book?.title, book?.author) } catch (error: kotlinx.coroutines.CancellationException) { throw error }
                 catch (stop: SourceStop) { AppLog.add(context, "${stop.message}; Pause"); return false }

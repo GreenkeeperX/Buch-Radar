@@ -57,6 +57,8 @@ check "fest eingetragenen Zugangs-Header" '(x-api-token|x-api-key|authorization)
 # The app's own access names in any syntax: shell, YAML, properties, Gradle, Kotlin.
 # "NAME=v", "NAME = v", "NAME: v"; not "NAME= ./gradlew" (an empty shell assignment before a command).
 check "Zugangswert der App" '(MOMOX_API_TOKEN|GOOGLE_BOOKS_API_KEY|EBAY_APP_ID|EBAY_CERT_ID|BOOKLOOKER_API_KEY|momox\.apiToken|googleBooks\.apiKey|ebay\.appId|ebay\.certId|booklooker\.apiKey)["'"'"']?([:=]|[[:space:]]+=[[:space:]]+|:[[:space:]]+)["'"'"']?[A-Za-z0-9._~+/-]{8,}'
+# Java properties allow "name= v", "name=v" and "name v".
+check "Zugangswert der App" '(momox\.apiToken|googleBooks\.apiKey|ebay\.appId|ebay\.certId|booklooker\.apiKey)([[:space:]]*[:=][[:space:]]*|[[:space:]]+)["'"'"']?[A-Za-z0-9._~+/-]{8,}'
 # Other names that end in token/key/secret/password and get a long literal (not tokenLabel = "…").
 check "Zugangswert im Quelltext" '[a-z0-9_]*(token|api_?key|secret|password|passwort)["'"'"']?[[:space:]]*[:=][[:space:]]*["'"'"'][a-z0-9._~+/-]{16,}["'"'"']' -i
 check "lokalen Benutzerpfad" '/home/[a-z][a-z0-9_-]*/|/Users/[A-Za-z][A-Za-z0-9_-]*/|[A-Z]:\\\\Users\\\\'

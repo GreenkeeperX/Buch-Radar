@@ -69,24 +69,22 @@ fun BookDetailsScreen(
     val detailPrefs = remember { context.getSharedPreferences("buchradar_settings", android.content.Context.MODE_PRIVATE) }
     var offersOpen by remember { mutableStateOf(detailPrefs.getBoolean("offers_open", false)) }
     val offer = de.buchradar.app.domain.BookListQuery.offeredCents(book)
-    var ebayHint by remember(book.isbn) { mutableStateOf<String?>(null) }
-    val ebayRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_EBAY).collectAsState(initial = emptyList())
-    val ebayRow = ebayRows.firstOrNull { book.isbn.isNotBlank() && it.isbn == book.isbn }
-    LaunchedEffect(book.isbn, offer, book.lastCheckedAt, ebayRow?.id) {
-        // The regular check stores eBay like the other marketplaces; only books it has not reached yet ask live.
-        // A live answer is stored in the history at once, so the next opening shows it with its date.
-        val worth = ebay.enabled && book.soldAt == null && book.lastCheckedAt != null &&
-            de.buchradar.app.network.EbayPriceHint.worthAsking(book.isbn.isNotBlank(), offer)
-        if (!worth) { ebayHint = null; return@LaunchedEffect }
-        if (ebayRow == null) {
-            if (System.currentTimeMillis() < de.buchradar.app.network.SourceGuard.pausedUntil(context, de.buchradar.app.data.CheckHistory.SOURCE_EBAY)) return@LaunchedEffect
-            de.buchradar.app.domain.catchingOperation { ebay.summary(book.isbn, book.title, book.author) }
-                .onSuccess { summary -> dao.insertHistory(BooklookerRefresh.ebayRow(book.isbn, summary)) }
-            return@LaunchedEffect
-        }
-        val stored = ebayRow.priceCents?.let { de.buchradar.app.network.EbayPriceHint.Summary(ebayRow.offers ?: 0, it, it, it,
-            byTitle = ebayRow.detail == de.buchradar.app.network.EbayPriceSource.DETAIL_BY_TITLE) }
-        ebayHint = de.buchradar.app.network.EbayPriceHint.hint(stored, offer, ebayRow.seenAt)
+    // null until Room has answered, so a slow first emission never looks like "no stored eBay price".
+    val ebayRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_EBAY).collectAsState(initial = null)
+    val ebayRow = ebayRows?.firstOrNull { book.isbn.isNotBlank() && it.isbn == book.isbn }
+    val ebayWorth = ebay.enabled && book.soldAt == null && de.buchradar.app.network.EbayPriceHint.worthAsking(book.isbn.isNotBlank(), offer)
+    // Derived from the observed row, so a confirmed unchanged result shows its new date at once.
+    val ebayHint = ebayRow?.takeIf { ebayWorth }?.let { row ->
+        de.buchradar.app.network.EbayPriceHint.hint(row.priceCents?.let { de.buchradar.app.network.EbayPriceHint.Summary(row.offers ?: 0, it, it, it,
+            byTitle = row.detail == de.buchradar.app.network.EbayPriceSource.DETAIL_BY_TITLE) }, offer, row.seenAt)
+    }
+    LaunchedEffect(book.isbn, ebayWorth, ebayRows != null, ebayRow == null) {
+        // The regular check stores eBay like the other marketplaces; a book it has not reached yet asks live once
+        // and stores the answer in the history.
+        if (!ebayWorth || ebayRows == null || ebayRow != null) return@LaunchedEffect
+        if (System.currentTimeMillis() < de.buchradar.app.network.SourceGuard.pausedUntil(context, de.buchradar.app.data.CheckHistory.SOURCE_EBAY)) return@LaunchedEffect
+        de.buchradar.app.domain.catchingOperation { ebay.summary(book.isbn, book.title, book.author) }
+            .onSuccess { summary -> dao.insertHistory(BooklookerRefresh.ebayRow(book.isbn, summary)) }
     }
     val booklookerRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER).collectAsState(initial = emptyList())
     val booklookerRow = booklookerRows.firstOrNull { book.isbn.isNotBlank() && it.isbn == book.isbn && it.status != "INVALID" }

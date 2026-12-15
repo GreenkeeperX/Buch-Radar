@@ -27,7 +27,7 @@ class EbayPriceHintTest {
     private val sample: EbaySearch = Moshi.Builder().add(KotlinJsonAdapterFactory()).build().adapter(EbaySearch::class.java)
         .fromJson(javaClass.classLoader!!.getResource("ebay-search-sample.json")!!.readText())!!
 
-    private class FakeApi(val result: EbaySearch, val byTitle: EbaySearch = EbaySearch(emptyList())) : EbayApi {
+    private class FakeApi(val result: EbaySearch, val byTitle: EbaySearch = EbaySearch(emptyList(), 0)) : EbayApi {
         var searches = 0; var tokens = 0; val queries = mutableListOf<String>(); val failures = ArrayDeque<Throwable>()
         override suspend fun token(basic: String, grant: String, scope: String): EbayToken { tokens++; return EbayToken("t$tokens", 7200) }
         override suspend fun search(bearer: String, gtin: String?, q: String?, categoryIds: String?, filter: String, limit: Int,
@@ -50,7 +50,7 @@ class EbayPriceHintTest {
 
     @Test fun outlierAndForeignCurrencyAreIgnored() = runBlocking {
         val api = FakeApi(sample)
-        val summary = EbayPriceSource("app", "cert", lazy { api }).summary("9780140328721")!!
+        val summary = EbayPriceSource("app", "cert", lazy { api }, tokens = EbayPriceSource.TokenCache()).summary("9780140328721")!!
         assertEquals(6, summary.count) // 120 € outlier, the lot and the GBP offer are left out
         assertEquals(790, summary.medianCents)
         assertTrue(summary.lowCents in 720..760)
@@ -80,45 +80,103 @@ class EbayPriceHintTest {
 
     @Test fun offWithoutKeysMakesNoCalls() = runBlocking {
         val api = FakeApi(sample)
-        assertNull(EbayPriceSource("", "", lazy { api }).summary("9780140328721"))
+        assertNull(EbayPriceSource("", "", lazy { api }, tokens = EbayPriceSource.TokenCache()).summary("9780140328721"))
         assertEquals(0, api.searches + api.tokens)
     }
 
     @Test fun shippingIsAddedAndAuctionsAndForeignSellersAreLeftOut() {
         val prices = EbayPriceSource.prices(listOf(item("4.00", "1.80"), item("5.97", "0.00"), item("2.00", "3.00", options = listOf("AUCTION")),
-            item("25.58", "10.95", country = "GB"), item("3.10")))
-        assertEquals(listOf(580, 597, 310), prices)
+            item("25.58", "10.95", country = "GB"), item("3.10"), item("4.004", "1.005")))
+        // Without a known shipping cost an offer would look cheaper than it is; amounts round half up.
+        assertEquals(listOf(580, 597, 501), prices)
+        assertEquals(emptyList<Int>(), EbayPriceSource.prices(listOf(item("4.00", "-0.004"), item("1e999999", "1.00"), item("-3.00", "1.00"))))
+    }
+
+    @Test fun unreadableAnswersAreFailuresNotNoOffers() = runBlocking {
+        for (answer in listOf(EbaySearch(null, null), EbaySearch(null, 3), EbaySearch(emptyList(), 2), EbaySearch(emptyList(), -1))) {
+            val api = FakeApi(answer)
+            val guard = Failures()
+            try { EbayPriceSource("app", "cert", lazy { api }, guard = guard, tokens = EbayPriceSource.TokenCache()).summary("9780140328721", "Der Vorleser", "Schlink"); fail("$answer") }
+            catch (expected: IllegalStateException) { }
+            assertEquals(listOf(SourceBackoff.Kind.FORMAT), guard.kinds)
+            assertEquals(1, api.searches) // no title search after an unreadable ISBN answer
+        }
+    }
+
+    @Test fun retryAfterAsSecondsOrDate() {
+        val now = 1_765_000_000_000L
+        assertEquals(120L, EbayPriceSource.retryAfterSeconds("120", now))
+        val date = java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.format(java.time.Instant.ofEpochMilli(now + 72 * 3_600_000L).atZone(java.time.ZoneOffset.UTC))
+        assertEquals(72 * 3600L, EbayPriceSource.retryAfterSeconds(date, now))
+        assertNull(EbayPriceSource.retryAfterSeconds("bald", now))
+        assertNull(EbayPriceSource.retryAfterSeconds(null, now))
+    }
+
+    @Test fun titleWordsKeepSubtitleShortWordsAndNumbers() {
+        assertEquals("es king", EbayPriceSource.titleQuery("Es", "Stephen King"))
+        assertEquals("die drei das gespensterschloss rohrbach", EbayPriceSource.titleQuery("Die drei ???: Das Gespensterschloss", "Christoph Rohrbach"))
+        val series = listOf(item("3.00", "1.00", "Die drei ??? Das Gespensterschloss Rohrbach"), item("3.00", "1.00", "Die drei ??? Der Fluch des Rubins Rohrbach"))
+        assertEquals(listOf("Die drei ??? Das Gespensterschloss Rohrbach"),
+            EbayPriceHint.similar("Die drei ???: Das Gespensterschloss", "Christoph Rohrbach", series).map { it.title })
+    }
+
+    @Test fun volumeNumbersStay() {
+        val books = listOf(item("3.00", "1.00", "Die Chronik Band V Muster"), item("3.00", "1.00", "Die Chronik Band VI Muster"))
+        assertEquals(listOf("Die Chronik Band V Muster"), EbayPriceHint.similar("Die Chronik: Band V", "Max Muster", books).map { it.title })
+    }
+
+    @Test fun pauseSetMeanwhileStopsBeforeTheNextRequest() = runBlocking {
+        val api = FakeApi(EbaySearch(emptyList(), 0))
+        var paused = false
+        val guard = object : EbayPriceSource.Guard {
+            override fun ok() = Unit
+            override fun fail(kind: SourceBackoff.Kind, text: String, retryAfterSeconds: Long?) = IllegalStateException(text)
+            override fun paused(): Exception? = if (paused) IllegalArgumentException("pausiert") else null.also { paused = true }
+        }
+        try { EbayPriceSource("app", "cert", lazy { api }, guard = guard, tokens = EbayPriceSource.TokenCache()).summary("9783257229530", "Der Vorleser", "Schlink"); fail() }
+        catch (expected: IllegalArgumentException) { }
+        assertEquals(1, api.searches) // the title search did not go out
+    }
+
+    @Test fun rejectedNewTokenIsDroppedToo() = runBlocking {
+        val tokens = EbayPriceSource.TokenCache()
+        val api = FakeApi(sample).apply { failures += http(401); failures += http(401) }
+        try { EbayPriceSource("app", "cert", lazy { api }, guard = Failures(), tokens = tokens).summary("9780140328721"); fail() }
+        catch (expected: IllegalStateException) { }
+        assertEquals(2, api.tokens)
+        EbayPriceSource("app", "cert", lazy { api }, tokens = tokens).summary("9780140328721")
+        assertEquals(3, api.tokens) // the token eBay rejected twice is not reused
     }
 
     @Test fun titleSearchOnlyWithoutIsbnOffersAndMarked() = runBlocking {
-        val api = FakeApi(EbaySearch(emptyList()), EbaySearch(listOf(item("3.00", "1.80", "Der Vorleser Bernhard Schlink Diogenes"),
+        val api = FakeApi(EbaySearch(emptyList(), 0), EbaySearch(listOf(item("3.00", "1.80", "Der Vorleser Bernhard Schlink Diogenes"),
             item("1.95", "5.95", "STARK Der Vorleser Schlink Interpretationshilfe"), item("6.90", "4.50", "2xRoman Schlink Der Vorleser + Liebesfluchten"),
-            item("9.00", "0.00", "Der Vorleser"))))
-        val summary = EbayPriceSource("app", "cert", lazy { api }).summary("9783257229530", "Der Vorleser: Roman", "Bernhard Schlink")!!
+            item("9.00", "0.00", "Der Vorleser")), 4))
+        val summary = EbayPriceSource("app", "cert", lazy { api }, tokens = EbayPriceSource.TokenCache()).summary("9783257229530", "Der Vorleser: Roman", "Bernhard Schlink")!!
         assertTrue(summary.byTitle)
         assertEquals(1, summary.count) // study aid, lot and the offer without the author's name are left out
         assertEquals(480, summary.lowCents)
-        assertEquals(listOf("9783257229530", "q=der vorleser schlink"), api.queries)
+        assertEquals(listOf("9783257229530", "q=der vorleser schlink"), api.queries) // "Roman" is a genre word
         assertTrue(EbayPriceHint.hint(summary, null)!!.contains("ähnlich"))
     }
 
     @Test fun noTitleSearchWithoutAuthor() = runBlocking {
-        val api = FakeApi(EbaySearch(emptyList()))
-        assertNull(EbayPriceSource("app", "cert", lazy { api }).summary("9783257229530", "Der Vorleser", null))
+        val api = FakeApi(EbaySearch(emptyList(), 0))
+        assertNull(EbayPriceSource("app", "cert", lazy { api }, tokens = EbayPriceSource.TokenCache()).summary("9783257229530", "Der Vorleser", null))
         assertEquals(1, api.searches)
     }
 
     @Test fun expiredTokenIsFetchedAgainOnce() = runBlocking {
         val api = FakeApi(sample).apply { failures += http(401) }
         val guard = Failures()
-        assertEquals(6, EbayPriceSource("app", "cert", lazy { api }, guard = guard).summary("9780140328721")!!.count)
+        assertEquals(6, EbayPriceSource("app", "cert", lazy { api }, guard = guard, tokens = EbayPriceSource.TokenCache()).summary("9780140328721")!!.count)
         assertEquals(2, api.tokens)
         assertEquals(1, guard.oks)
     }
 
     @Test fun tokenIsReused() = runBlocking {
         val api = FakeApi(sample)
-        val source = EbayPriceSource("app", "cert", lazy { api })
+        val source = EbayPriceSource("app", "cert", lazy { api }, tokens = EbayPriceSource.TokenCache())
         source.summary("9780140328721"); source.summary("9780140328721")
         assertEquals(1, api.tokens)
     }
@@ -128,7 +186,7 @@ class EbayPriceHintTest {
             java.net.SocketTimeoutException() to SourceBackoff.Kind.TRANSIENT, http(403) to SourceBackoff.Kind.ACCESS)) {
             val api = FakeApi(sample).apply { failures += error }
             val guard = Failures()
-            try { EbayPriceSource("app", "cert", lazy { api }, guard = guard).summary("9780140328721"); fail("$error") }
+            try { EbayPriceSource("app", "cert", lazy { api }, guard = guard, tokens = EbayPriceSource.TokenCache()).summary("9780140328721"); fail("$error") }
             catch (expected: IllegalStateException) { }
             assertEquals(listOf(kind), guard.kinds)
             assertEquals(0, guard.oks)

@@ -30,6 +30,21 @@ object EbayPriceHint {
     private fun words(text: String?): List<String> = Normalizer.normalize(text.orEmpty().lowercase(Locale.GERMANY), Normalizer.Form.NFD)
         .replace(Regex("\\p{M}+"), "").replace("ß", "ss").split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }
 
+    private fun tokens(text: String?): List<String> = Normalizer.normalize(text.orEmpty().lowercase(Locale.GERMANY), Normalizer.Form.NFD)
+        .replace(Regex("\\p{M}+"), "").replace("ß", "ss").split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
+
+    /** Genre words in subtitles that listings usually leave out. */
+    private val genericWords = setOf("roman", "romane", "erzahlung", "erzahlungen", "novelle", "thriller", "krimi", "kriminalroman",
+        "taschenbuch", "ausgabe", "gedichte", "und", "the", "and")
+    private val romanNumeral = Regex("[ivxlc]+")
+
+    /**
+     * Words of the whole title, subtitle included (it often names the book in a series), without genre words;
+     * short words such as "Es" and numbers stay.
+     */
+    fun titleWords(title: String?): List<String> = tokens(title).filter { it.length >= 2 || it.all(Char::isDigit) || romanNumeral.matches(it) }
+        .filter { it !in genericWords }.distinct()
+
     /** Surname from "Vorname Nachname" or "Nachname, Vorname"; null without author. */
     fun surname(author: String?): String? {
         val first = author?.split(';', '/', '&')?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -42,11 +57,11 @@ object EbayPriceHint {
      * subtitle) and the author's surname appear in the offer title; lots, study aids and audio books are left out.
      */
     fun similar(title: String?, author: String?, items: List<EbayItem>): List<EbayItem> {
-        val titleWords = words(title?.substringBefore(':')?.substringBefore(" - ")).toSet()
+        val titleWords = titleWords(title).toSet()
         val surname = surname(author)
         if (titleWords.isEmpty() || surname == null) return emptyList()
         return items.filter { item ->
-            val offer = words(item.title).toSet()
+            val offer = tokens(item.title).toSet()
             offer.containsAll(titleWords) && surname in offer && !isLot(item.title) && !otherWords.containsMatchIn(item.title.orEmpty())
         }
     }

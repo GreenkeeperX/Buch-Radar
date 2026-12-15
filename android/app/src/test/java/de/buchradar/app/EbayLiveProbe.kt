@@ -38,7 +38,7 @@ class EbayLiveProbe {
     @Test fun probe() {
         assumeTrue(System.getenv("EBAY_LIVE_TEST") == "1")
         assumeTrue(BuildConfig.EBAY_APP_ID.isNotBlank() && BuildConfig.EBAY_CERT_ID.isNotBlank())
-        val token = token() ?: return save()
+        val token = token() ?: run { save(); org.junit.Assert.fail("Token abgelehnt"); return }
         rateLimits(token)
         isbns.forEach { search(token, "gtin" to it, used = true) }
         search(token, "gtin" to isbns[0], used = false)
@@ -46,7 +46,9 @@ class EbayLiveProbe {
         search(token, "q" to "Der Schwarm Schätzing Taschenbuch", used = true, category = "267")
         appPath()
         save()
+        org.junit.Assert.assertEquals("Fehlgeschlagene Abrufe, siehe build/ebay-live.txt", 0, failures)
     }
+    private var failures = 0
 
     private fun token(): String? {
         val started = System.currentTimeMillis()
@@ -57,7 +59,7 @@ class EbayLiveProbe {
         client.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
             out.appendLine("Token: HTTP ${response.code} in ${System.currentTimeMillis() - started} ms")
-            if (!response.isSuccessful) { out.appendLine("  Fehler: ${body.take(300)}"); return null }
+            if (!response.isSuccessful) { failures++; out.appendLine("  Fehler HTTP ${response.code} (Antworttext nicht protokolliert)"); return null }
             val json = map.fromJson(body)!!
             out.appendLine("  expires_in=${json["expires_in"]} token_type=${json["token_type"]}")
             return json["access_token"] as String
@@ -70,7 +72,7 @@ class EbayLiveProbe {
         client.newCall(Request.Builder().url(url).header("Authorization", "Bearer $token").build()).execute().use { response ->
             val body = response.body?.string().orEmpty()
             out.appendLine("Rate-Limits: HTTP ${response.code}")
-            if (!response.isSuccessful) { out.appendLine("  ${body.take(300)}"); return }
+            if (!response.isSuccessful) { failures++; out.appendLine("  Fehler HTTP ${response.code} (Antworttext nicht protokolliert)"); return }
             @Suppress("UNCHECKED_CAST")
             (map.fromJson(body)!!["rateLimits"] as? List<Map<String, Any?>>).orEmpty().forEach { api ->
                 (api["resources"] as? List<Map<String, Any?>>).orEmpty().forEach { r ->
@@ -95,10 +97,10 @@ class EbayLiveProbe {
             val body = response.body?.string().orEmpty()
             out.appendLine()
             out.appendLine("Suche ${query.first}=${query.second}${if (used) " gebraucht" else " alle"}${category?.let { " Kat. $it" } ?: ""}: HTTP ${response.code} in ${System.currentTimeMillis() - started} ms")
-            if (!response.isSuccessful) { out.appendLine("  ${body.take(400)}"); return }
+            if (!response.isSuccessful) { failures++; out.appendLine("  Fehler HTTP ${response.code} (Antworttext nicht protokolliert)"); return }
             val json = map.fromJson(body)!!
             val items = (json["itemSummaries"] as? List<Map<String, Any?>>).orEmpty()
-            out.appendLine("  total=${json["total"]} geliefert=${items.size} warnings=${json["warnings"]?.toString()?.take(200)}")
+            out.appendLine("  total=${json["total"]} geliefert=${items.size} warnungen=${(json["warnings"] as? List<*>)?.size ?: 0}")
             items.forEach { item ->
                 val price = item["price"] as? Map<String, Any?>
                 val ship = (item["shippingOptions"] as? List<Map<String, Any?>>)?.firstOrNull()
@@ -122,6 +124,7 @@ class EbayLiveProbe {
         ).forEach { (isbn, title, author) ->
             val started = System.currentTimeMillis()
             val s = runCatching { source.summary(isbn, title, author) }
+            if (s.isFailure) failures++
             out.appendLine("  $isbn $title: ${s.getOrNull() ?: s.exceptionOrNull()?.javaClass?.simpleName ?: "keine Angebote"} " +
                 "→ ${de.buchradar.app.network.EbayPriceHint.hint(s.getOrNull(), null)} (${System.currentTimeMillis() - started} ms)")
         }

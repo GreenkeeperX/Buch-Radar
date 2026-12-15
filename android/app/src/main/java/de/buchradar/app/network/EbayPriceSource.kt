@@ -23,7 +23,6 @@ import java.io.IOException
 import java.text.Normalizer
 import java.util.Locale
 import java.util.concurrent.TimeUnit
-import kotlin.math.roundToInt
 
 data class EbayToken(val access_token: String, val expires_in: Long)
 data class EbayPrice(val value: String?, val currency: String?)
@@ -74,17 +73,21 @@ class EbayPriceSource(
             .build().create(EbayApi::class.java)
     },
     private val now: () -> Long = System::currentTimeMillis,
-    private val guard: Guard = Guard.None
+    private val guard: Guard = Guard.None,
+    private val tokens: TokenCache = SHARED_TOKENS
 ) {
     val enabled get() = appId.isNotBlank() && certId.isNotBlank()
-    private val tokenLock = Mutex()
-    private var token: String? = null
-    private var tokenUntil = 0L
+
+    /** A 200 answer that is not a Browse search result (no total, or a total without items). */
+    class UnreadableAnswer : Exception("eBay: Antwort ohne Suchergebnis")
+    private class PausedMeanwhile(val stop: Exception) : Exception()
 
     /** Source health and pauses; [fail] returns the exception that ends the current run (a [SourceStop] in the app). */
     interface Guard {
         fun ok()
         fun fail(kind: SourceBackoff.Kind, text: String, retryAfterSeconds: Long? = null): Exception
+        /** The stop to throw when the source is paused right now, else null. */
+        fun paused(): Exception? = null
         object None : Guard {
             override fun ok() = Unit
             override fun fail(kind: SourceBackoff.Kind, text: String, retryAfterSeconds: Long?) = IOException("ebay: $text")
@@ -110,53 +113,101 @@ class EbayPriceSource(
             throw error
         } catch (error: HttpException) {
             val code = error.code()
-            val retryAfter = error.response()?.headers()?.get("Retry-After")?.toLongOrNull()
+            val retryAfter = retryAfterSeconds(error.response()?.headers()?.get("Retry-After"), now())
             throw guard.fail(de.buchradar.app.network.SourceGuard.kindOfHttp(code), de.buchradar.app.SourceHealth.kindOfHttp(code), retryAfter)
+        } catch (error: PausedMeanwhile) {
+            throw error.stop
+        } catch (error: com.squareup.moshi.JsonEncodingException) { // an IOException, so before that
+            throw guard.fail(SourceBackoff.Kind.FORMAT, "Antwort unlesbar")
         } catch (error: IOException) {
             throw guard.fail(SourceBackoff.Kind.TRANSIENT, de.buchradar.app.SourceHealth.kind(error))
         } catch (error: com.squareup.moshi.JsonDataException) {
             throw guard.fail(SourceBackoff.Kind.FORMAT, "Antwort unlesbar")
+        } catch (error: UnreadableAnswer) {
+            throw guard.fail(SourceBackoff.Kind.FORMAT, "Antwort ohne Suchergebnis")
         }
         guard.ok()
         return result
     }
 
-    /** One search with a valid token; a 401 drops the token and tries once more with a new one. */
+    /**
+     * One search with a valid token; a 401 drops exactly that token and tries once more with a new one (a second 401
+     * drops the new one too). Only a real Browse answer counts: it always carries a total.
+     */
     private suspend fun search(call: suspend (bearer: String) -> EbaySearch): List<EbayItem> {
-        val first = try { call("Bearer " + bearer()) } catch (error: HttpException) {
-            if (error.code() != 401) throw error
-            tokenLock.withLock { token = null; tokenUntil = 0 }
-            call("Bearer " + bearer())
+        suspend fun attempt(): EbaySearch {
+            // Another lookup (worker or details screen) may have hit a limit meanwhile.
+            guard.paused()?.let { throw PausedMeanwhile(it) }
+            val bearer = bearer()
+            return try { call("Bearer $bearer") } catch (error: HttpException) {
+                if (error.code() == 401) tokens.drop(cacheKey, bearer)
+                throw error
+            }
         }
-        return first.itemSummaries.orEmpty()
+        val answer = try { attempt() } catch (error: HttpException) { if (error.code() != 401) throw error; attempt() }
+        val items = answer.itemSummaries.orEmpty()
+        if (answer.total == null || answer.total < 0 || (answer.total > 0 && items.isEmpty())) throw UnreadableAnswer()
+        return items
     }
 
-    private suspend fun bearer(): String = tokenLock.withLock {
-        token?.takeIf { now() < tokenUntil }?.let { return@withLock it }
+    // The whole Basic value: kept only in memory, never logged.
+    private val cacheKey get() = Credentials.basic(appId, certId)
+
+    private suspend fun bearer(): String = tokens.get(cacheKey, now()) ?: tokens.lock.withLock {
+        tokens.get(cacheKey, now())?.let { return@withLock it }
         val fresh = api.value.token(Credentials.basic(appId, certId))
-        token = fresh.access_token
-        tokenUntil = now() + (fresh.expires_in - 300).coerceAtLeast(60) * 1000
+        // Reuse until shortly before expiry, never beyond the lifetime eBay gave (2 h today).
+        val margin = minOf(300L, fresh.expires_in / 2)
+        tokens.put(cacheKey, fresh.access_token, now() + (fresh.expires_in - margin).coerceAtLeast(0) * 1000)
         fresh.access_token
     }
 
+    /** Application tokens shared by all instances of one process (worker, details screen, short test). */
+    class TokenCache {
+        val lock = Mutex()
+        private val tokens = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+        fun get(key: String, now: Long): String? = tokens[key]?.takeIf { now < it.second }?.first
+        fun put(key: String, token: String, until: Long) { tokens[key] = token to until }
+        fun drop(key: String, token: String) { tokens.computeIfPresent(key) { _, v -> if (v.first == token) null else v } }
+    }
+
     companion object {
-        /** Price plus shipping in cents for comparable fixed-price offers in euro; offers without a known shipping cost count with the price alone. */
+        val SHARED_TOKENS = TokenCache()
+
+        /**
+         * Price plus shipping in cents for comparable fixed-price offers in euro. An offer counts only with a known
+         * shipping cost in euro (0 for free shipping); calculated or missing shipping would understate the price.
+         */
         fun prices(items: List<EbayItem>): List<Int> = items
             .filter { it.price?.currency == "EUR" && (it.buyingOptions == null || "FIXED_PRICE" in it.buyingOptions) }
             .filter { it.itemLocation?.country == null || it.itemLocation.country == "DE" }
             .mapNotNull { item ->
-                val price = cents(item.price) ?: return@mapNotNull null
-                val shipping = item.shippingOptions?.firstOrNull()?.shippingCost?.takeIf { it.currency == "EUR" }?.let(::cents) ?: 0
-                price + shipping
+                val price = cents(item.price)?.takeIf { it > 0 } ?: return@mapNotNull null
+                val shipping = item.shippingOptions?.firstOrNull()?.shippingCost?.takeIf { it.currency == "EUR" }?.let(::cents)
+                    ?.takeIf { it >= 0 } ?: return@mapNotNull null
+                (price.toLong() + shipping).takeIf { it <= 10_000_00 }?.toInt()
             }
 
-        private fun cents(price: EbayPrice?): Int? = price?.value?.toBigDecimalOrNull()?.movePointRight(2)?.toDouble()?.roundToInt()
+        /** Euro amount in cents, rounded half up; null when unreadable or above 100 000 €. */
+        private fun cents(price: EbayPrice?): Int? {
+            val euro = price?.value?.toBigDecimalOrNull() ?: return null
+            if (euro.signum() < 0 || euro > java.math.BigDecimal(100_000)) return null
+            return runCatching { euro.setScale(2, java.math.RoundingMode.HALF_UP).movePointRight(2).intValueExact() }.getOrNull()
+        }
+
+        /** Retry-After as seconds from [now]: delay-seconds or an HTTP date; null when absent or unreadable. */
+        fun retryAfterSeconds(value: String?, now: Long): Long? {
+            val text = value?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            text.toLongOrNull()?.let { return it.coerceAtLeast(0) }
+            return runCatching { java.time.ZonedDateTime.parse(text, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() }
+                .getOrNull()?.let { ((it - now) / 1000).coerceAtLeast(0) }
+        }
 
         /** "title surname" for the title search, or null when one of them is missing (then nothing would match anyway). */
         fun titleQuery(title: String?, author: String?): String? {
             val surname = EbayPriceHint.surname(author) ?: return null
-            val shortTitle = title?.substringBefore(':')?.substringBefore(" - ")?.trim()?.takeIf { it.length >= 3 } ?: return null
-            return Normalizer.normalize("$shortTitle $surname", Normalizer.Form.NFC).lowercase(Locale.GERMANY).take(100)
+            val words = EbayPriceHint.titleWords(title).takeIf { it.isNotEmpty() } ?: return null
+            return Normalizer.normalize((words + surname).joinToString(" "), Normalizer.Form.NFC).lowercase(Locale.GERMANY).take(100)
         }
 
         fun forApp(context: Context): EbayPriceSource {
@@ -166,7 +217,10 @@ class EbayPriceSource(
             return EbayPriceSource(de.buchradar.app.access.AccessKeys.get(de.buchradar.app.access.Access.EBAY_APP_ID),
                 de.buchradar.app.access.AccessKeys.get(de.buchradar.app.access.Access.EBAY_CERT_ID),
                 guard = object : Guard {
-                    override fun ok() = SourceGuard.ok(context, ID)
+                    // An answer that was under way while another lookup hit a limit must not lift that newer pause.
+                    override fun ok() { if (SourceGuard.pausedUntil(context, ID) <= System.currentTimeMillis()) SourceGuard.ok(context, ID) }
+                    override fun paused(): Exception? = SourceGuard.pausedUntil(context, ID).let { until ->
+                        if (until > System.currentTimeMillis()) SourceStop("eBay pausiert", until - System.currentTimeMillis()) else null }
                     override fun fail(kind: SourceBackoff.Kind, text: String, retryAfterSeconds: Long?) =
                         SourceGuard.fail(context, ID, kind, text, retryAfterSeconds)
                 })
