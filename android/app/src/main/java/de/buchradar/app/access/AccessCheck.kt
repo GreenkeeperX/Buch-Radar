@@ -85,8 +85,11 @@ object AccessCheck {
                 .header("X-EBAY-C-MARKETPLACE-ID", "EBAY_DE").build()).execute().use { response ->
                     if (!response.isSuccessful) return fromHttp(response.code)
                     // Like the regular check: only a real search answer (with its total) counts as working.
-                    val total = runCatching { answerAdapter.fromJson(response.body?.string().orEmpty())?.get("total") as? Number }.getOrNull()
-                    if (total == null || total.toInt() < 0) AccessCheckResult.UNCLEAR else fromHttp(response.code)
+                    val json = runCatching { answerAdapter.fromJson(response.body?.string().orEmpty()) }.getOrNull()
+                    val total = (json?.get("total") as? Number)?.toDouble()
+                    val items = json?.get("itemSummaries") as? List<*>
+                    val valid = total != null && total >= 0 && total % 1.0 == 0.0 && (total == 0.0 || !items.isNullOrEmpty())
+                    if (valid) fromHttp(response.code) else AccessCheckResult.UNCLEAR
                 }
         } catch (_: IOException) {
             AccessCheckResult.NO_CONNECTION

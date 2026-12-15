@@ -90,10 +90,15 @@ class EbayPriceHintTest {
         // Without a known shipping cost an offer would look cheaper than it is; amounts round half up.
         assertEquals(listOf(580, 597, 501), prices)
         assertEquals(emptyList<Int>(), EbayPriceSource.prices(listOf(item("4.00", "-0.004"), item("1e999999", "1.00"), item("-3.00", "1.00"))))
+        // The cheapest delivery with a known euro cost counts, even when the first option has none.
+        val options = EbayItem(EbayPrice("4.00", "EUR"), "Gut", "Der Vorleser", listOf(EbayShipping(null, "CALCULATED"), EbayShipping(EbayPrice("2.50", "EUR"), "FIXED")),
+            listOf("FIXED_PRICE"), EbayLocation("DE"))
+        assertEquals(listOf(650), EbayPriceSource.prices(listOf(options)))
     }
 
     @Test fun unreadableAnswersAreFailuresNotNoOffers() = runBlocking {
-        for (answer in listOf(EbaySearch(null, null), EbaySearch(null, 3), EbaySearch(emptyList(), 2), EbaySearch(emptyList(), -1))) {
+        for (answer in listOf(EbaySearch(null, null), EbaySearch(null, 3), EbaySearch(emptyList(), 2), EbaySearch(emptyList(), -1),
+                EbaySearch(listOf(item("x", "1.00")), 1))) {
             val api = FakeApi(answer)
             val guard = Failures()
             try { EbayPriceSource("app", "cert", lazy { api }, guard = guard, tokens = EbayPriceSource.TokenCache()).summary("9780140328721", "Der Vorleser", "Schlink"); fail("$answer") }
@@ -144,11 +149,10 @@ class EbayPriceHintTest {
 
     @Test fun pauseSetMeanwhileStopsBeforeTheNextRequest() = runBlocking {
         val api = FakeApi(EbaySearch(emptyList(), 0))
-        var paused = false
-        val guard = object : EbayPriceSource.Guard {
+        val guard = object : EbayPriceSource.Guard { // another lookup hits a limit right after the ISBN search
             override fun ok() = Unit
             override fun fail(kind: SourceBackoff.Kind, text: String, retryAfterSeconds: Long?) = IllegalStateException(text)
-            override fun paused(): Exception? = if (paused) IllegalArgumentException("pausiert") else null.also { paused = true }
+            override fun paused(): Exception? = if (api.searches > 0) IllegalArgumentException("pausiert") else null
         }
         try { EbayPriceSource("app", "cert", lazy { api }, guard = guard, tokens = EbayPriceSource.TokenCache()).summary("9783257229530", "Der Vorleser", "Schlink"); fail() }
         catch (expected: IllegalArgumentException) { }

@@ -11,15 +11,29 @@ object SourceGuard {
     fun state(context: Context, id: String) = SourceBackoff.decode(prefs(context).getString("${id}_backoff", null))
     fun pausedUntil(context: Context, id: String) = state(context, id).pausedUntil
 
+    /** Pause state changes one at a time, so concurrent answers of one source never overwrite each other's pause. */
+    private val lock = Any()
+
     fun ok(context: Context, id: String) {
-        prefs(context).edit().remove("${id}_backoff").apply()
+        synchronized(lock) { prefs(context).edit().remove("${id}_backoff").apply() }
         SourceHealth.success(context, id)
+    }
+
+    /** Success of a request that may have been under way while another one set a pause: that pause stays. */
+    fun okUnlessPaused(context: Context, id: String) {
+        val lifted = synchronized(lock) {
+            if (pausedUntil(context, id) > System.currentTimeMillis()) false
+            else { prefs(context).edit().remove("${id}_backoff").apply(); true }
+        }
+        if (lifted) SourceHealth.success(context, id)
     }
 
     /** Records the failure and returns the exception that ends this source's current run. */
     fun fail(context: Context, id: String, kind: SourceBackoff.Kind, text: String, retryAfterSeconds: Long? = null): SourceStop {
-        val next = SourceBackoff.failure(state(context, id), kind, System.currentTimeMillis(), retryAfterSeconds, Math.random())
-        prefs(context).edit().putString("${id}_backoff", SourceBackoff.encode(next)).apply()
+        val next = synchronized(lock) {
+            SourceBackoff.failure(state(context, id), kind, System.currentTimeMillis(), retryAfterSeconds, Math.random())
+                .also { prefs(context).edit().putString("${id}_backoff", SourceBackoff.encode(it)).apply() }
+        }
         SourceHealth.failure(context, id, if (kind == SourceBackoff.Kind.FORMAT) "Format geändert ($text)" else text)
         return SourceStop("$id: $text", (next.pausedUntil - System.currentTimeMillis()).coerceAtLeast(0))
     }

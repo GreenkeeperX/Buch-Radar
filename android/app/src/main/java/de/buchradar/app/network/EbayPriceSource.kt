@@ -139,6 +139,7 @@ class EbayPriceSource(
             // Another lookup (worker or details screen) may have hit a limit meanwhile.
             guard.paused()?.let { throw PausedMeanwhile(it) }
             val bearer = bearer()
+            guard.paused()?.let { throw PausedMeanwhile(it) } // the token may have taken a while
             return try { call("Bearer $bearer") } catch (error: HttpException) {
                 if (error.code() == 401) tokens.drop(cacheKey, bearer)
                 throw error
@@ -147,6 +148,8 @@ class EbayPriceSource(
         val answer = try { attempt() } catch (error: HttpException) { if (error.code() != 401) throw error; attempt() }
         val items = answer.itemSummaries.orEmpty()
         if (answer.total == null || answer.total < 0 || (answer.total > 0 && items.isEmpty())) throw UnreadableAnswer()
+        // Every listing has a readable price; one without is a changed format, not an offer to leave out.
+        if (items.any { it.price?.value?.toBigDecimalOrNull() == null || it.price.currency.isNullOrBlank() }) throw UnreadableAnswer()
         return items
     }
 
@@ -195,8 +198,9 @@ class EbayPriceSource(
             .filter { it.itemLocation?.country == null || it.itemLocation.country == "DE" }
             .mapNotNull { item ->
                 val price = cents(item.price)?.takeIf { it > 0 } ?: return@mapNotNull null
-                val shipping = item.shippingOptions?.firstOrNull()?.shippingCost?.takeIf { it.currency == "EUR" }?.let(::cents)
-                    ?.takeIf { it >= 0 } ?: return@mapNotNull null
+                // The cheapest delivery with a known euro cost (0 for free shipping).
+                val shipping = item.shippingOptions.orEmpty().mapNotNull { it.shippingCost?.takeIf { c -> c.currency == "EUR" }?.let(::cents) }
+                    .minOrNull() ?: return@mapNotNull null
                 (price.toLong() + shipping).takeIf { it <= 10_000_00 }?.toInt()
             }
 
@@ -232,7 +236,7 @@ class EbayPriceSource(
                 de.buchradar.app.access.AccessKeys.get(de.buchradar.app.access.Access.EBAY_CERT_ID),
                 guard = object : Guard {
                     // An answer that was under way while another lookup hit a limit must not lift that newer pause.
-                    override fun ok() { if (SourceGuard.pausedUntil(context, ID) <= System.currentTimeMillis()) SourceGuard.ok(context, ID) }
+                    override fun ok() = SourceGuard.okUnlessPaused(context, ID)
                     override fun paused(): Exception? = SourceGuard.pausedUntil(context, ID).let { until ->
                         if (until > System.currentTimeMillis()) SourceStop("eBay pausiert", until - System.currentTimeMillis()) else null }
                     override fun fail(kind: SourceBackoff.Kind, text: String, retryAfterSeconds: Long?) =

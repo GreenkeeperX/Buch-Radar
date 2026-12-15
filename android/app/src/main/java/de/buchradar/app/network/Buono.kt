@@ -36,7 +36,8 @@ object Buono {
             val list = aggregate["offers"]
             val count = (aggregate["offerCount"] as? Number)?.toInt() ?: 0
             if (list == null) { if (count > 0) return null else continue }
-            if (list !is List<*> || list.any { it !is Map<*, *> }) return null
+            if (list !is List<*> || list.any { it !is Map<*, *> || (it as Map<*, *>)["price"] == null }) return null
+            if (count > 0 && list.isEmpty()) return null
             offers += list.mapNotNull { (it as Map<*, *>).let(::offer) }
         }
         return offers
@@ -54,9 +55,9 @@ object Buono {
     /** Offers of the former /search answer for exactly this ISBN-13; null when the body is no search answer. */
     fun search(body: String?, isbn: String): List<Offer>? {
         val results = runCatching { adapter.fromJson(body.orEmpty()) }.getOrNull()?.get("results") as? List<*> ?: return null
-        if (results.any { it !is Map<*, *> }) return null
+        if (results.any { it !is Map<*, *> || (it as Map<*, *>)["isbn"] == null }) return null
         val mine = results.map { it as Map<*, *> }.filter { BookIdentity.canonicalIsbn(it["isbn"]?.toString()) == isbn }
-        if (mine.any { it["offers"] != null && (it["offers"] !is List<*> || (it["offers"] as List<*>).any { o -> o !is Map<*, *> }) }) return null
+        if (mine.any { it["offers"] != null && (it["offers"] !is List<*> || (it["offers"] as List<*>).any { o -> o !is Map<*, *> || o["eur"] == null && o["price"] == null }) }) return null
         return mine.flatMap { (it["offers"] as? List<*>).orEmpty().mapNotNull { o -> (o as Map<*, *>).let(::searchOffer) } }
     }
 
@@ -72,7 +73,7 @@ object Buono {
         val json = runCatching { adapter.fromJson(body.orEmpty()) }.getOrNull() ?: return null
         if (!json.containsKey("offer")) return null
         val offer = json["offer"]
-        if (offer != null && offer !is Map<*, *>) return null
+        if (offer != null && (offer !is Map<*, *> || (offer["eur"] == null && offer["price"] == null))) return null
         return VintedAnswer((offer as? Map<*, *>)?.let(::searchOffer))
     }
 
@@ -135,7 +136,9 @@ object BuonoSource : BuyerSource {
         val missing = page == BuyerHttp.MISSING
         val offers = if (missing) emptyList() else Buono.page(page, isbn) ?: run {
             pageFailed(p, now)
-            throw http.stop(context, "Buchseite unlesbar")
+            val stop = http.stop(context, "Buchseite unlesbar")
+            if (fallbackUsable(context, now)) searchFallback(context, isbn)?.let { return it }
+            throw stop
         }
         p.edit().remove("buono_page_failing_since").putBoolean("buono_search_open", false).apply()
         SourceGuard.ok(context, id)

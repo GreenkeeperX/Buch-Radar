@@ -5,6 +5,7 @@ import org.junit.Test
 
 class BuonoTest {
     private val isbn = "9783551354013"
+    private fun ld(json: String) = """<script type="application/ld+json">$json</script>"""
     private val page = javaClass.classLoader!!.getResource("buono-book-sample.html")!!.readText()
 
     @Test fun bookPageOffersLikeTheCapturedPage() {
@@ -22,7 +23,6 @@ class BuonoTest {
         assertEquals(null, Buono.page("""<script type="application/ld+json">{"isbn":"$isbn",</script>""", isbn))
         val noOffers = """<script type="application/ld+json">{"@type":"Book","isbn":"$isbn","offers":{"@type":"AggregateOffer","offers":[]}}</script>"""
         assertEquals(emptyList<Buono.Offer>(), Buono.page(noOffers, isbn))
-        fun ld(json: String) = """<script type="application/ld+json">$json</script>"""
         assertEquals(null, Buono.page(ld("""{"@type":"WebPage","isbn":"$isbn"}"""), isbn))
         assertEquals(null, Buono.page(ld("""{"@type":"Book","isbn":"$isbn","offers":{"offerCount":3}}"""), isbn))
         assertEquals(null, Buono.page(ld("""{"@type":"Book","isbn":"$isbn","offers":{"offers":"x"}}"""), isbn))
@@ -45,6 +45,10 @@ class BuonoTest {
         assertEquals(null, Buono.search("""{"results":[null]}""", isbn))
         assertEquals(null, Buono.search("""{"results":[{"isbn":"$isbn","offers":"x"}]}""", isbn))
         assertEquals(null, Buono.vinted("""{"offer":false}"""))
+        assertEquals(null, Buono.vinted("""{"offer":{}}"""))
+        assertEquals(null, Buono.search("""{"results":[{}]}""", isbn))
+        assertEquals(null, Buono.page(ld("""{"@type":"Book","isbn":"$isbn","offers":{"offerCount":3,"offers":[]}}"""), isbn))
+        assertEquals(null, Buono.page(ld("""{"@type":"Book","isbn":"$isbn","offers":{"offers":[{}]}}"""), isbn))
     }
 
     @Test fun searchIsTriedOnlyAfterADayOfFailuresAndOncePerDay() {

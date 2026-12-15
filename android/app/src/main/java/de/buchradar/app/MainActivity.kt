@@ -363,9 +363,15 @@ class MainActivity : ComponentActivity() {
                         val total = books.mapNotNull { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it.isbn) }.distinct().size
                         val fresh = catchingOperation { dao.sourceProgress(System.currentTimeMillis() - BooklookerRefresh.intervalMillis(context)) }.getOrDefault(emptyList())
                             .groupBy { it.source.removePrefix("wzm-") }.mapValues { (_, r) -> r.maxOf { it.books } }
-                        val due = de.buchradar.app.network.Buyers.all.filter { BooklookerRefresh.fetches(context, it) && BooklookerRefresh.enabled(context, it) }
-                            .map { it.id }.let { ids -> if (de.buchradar.app.network.EbayPriceSource.forApp(context).enabled) ids + de.buchradar.app.data.CheckHistory.SOURCE_EBAY else ids }
-                            .maxOfOrNull { maxOf(0, total - (fresh[it] ?: 0)) } ?: 0
+                        val dueBuyers = de.buchradar.app.network.Buyers.all.filter { BooklookerRefresh.fetches(context, it) && BooklookerRefresh.enabled(context, it) }
+                            .maxOfOrNull { maxOf(0, total - (fresh[it.id] ?: 0)) } ?: 0
+                        // eBay counts due books the same way as its regular check.
+                        val ebayDue = if (!de.buchradar.app.network.EbayPriceSource.forApp(context).enabled) 0 else catchingOperation {
+                            val latest = dao.latest(de.buchradar.app.data.CheckHistory.SOURCE_EBAY).associate { it.isbn to it.seenAt }
+                            de.buchradar.app.network.Booklooker.due(books.map { it.isbn to it.soldAt }, latest, System.currentTimeMillis(), BooklookerRefresh.intervalMillis(context))
+                                .count { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it) == it }
+                        }.getOrDefault(0)
+                        val due = maxOf(dueBuyers, ebayDue)
                         message = if (due > 0) {
                             BooklookerRefresh.schedule(context, now = true)
                             "Momox ist aktuell. Weitere Quellen: " + (if (due == 1) "1 Buch wird" else "$due Bücher werden") + " abgefragt."

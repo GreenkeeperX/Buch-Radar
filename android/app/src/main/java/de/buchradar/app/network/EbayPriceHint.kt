@@ -35,7 +35,7 @@ object EbayPriceHint {
 
     /** Genre words in subtitles that listings usually leave out. */
     private val genericWords = setOf("roman", "romane", "erzahlung", "erzahlungen", "novelle", "thriller", "krimi", "kriminalroman",
-        "taschenbuch", "ausgabe", "gedichte", "und", "the", "and")
+        "taschenbuch", "ausgabe", "gedichte", "und", "ein", "eine", "the", "and")
     private val romanNumeral = Regex("[ivxlc]+")
 
     /**
