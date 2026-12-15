@@ -339,9 +339,7 @@ fun BookDetailsScreen(
                         .filter { it.source !in hiddenSources }
                         .map { de.buchradar.app.domain.HistoryGroups.Span(
                             // eBay offers of similar editions (title search) stay apart from exact-ISBN offers.
-                            if (it.status == "OFFERS" && it.source == de.buchradar.app.data.CheckHistory.SOURCE_EBAY &&
-                                it.detail == de.buchradar.app.network.EbayPriceSource.DETAIL_BY_TITLE) "SIMILAR_OFFERS" else it.status,
-                            it.priceCents, it.checkedAt, it.seenAt, it.error, it.source) })
+                            ebayStatus(it), it.priceCents.takeIf { _ -> ebayStatus(it) != "FEW_OFFERS" }, it.checkedAt, it.seenAt, it.error, it.source) })
                 // A header right below the chart opens and closes the list; it stays on top while open.
                 if (groups.isNotEmpty()) item {
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -368,6 +366,7 @@ fun BookDetailsScreen(
                             "AVAILABLE", "BUYS" -> formatEuro((group.priceCents ?: 0).toLong()) to status.success
                             "OFFERS" -> "ab " + formatEuro((group.priceCents ?: 0).toLong()) to de.buchradar.app.ui.LocalStatusColors.current.uncertain
                             "SIMILAR_OFFERS" -> "ähnliche ab " + formatEuro((group.priceCents ?: 0).toLong()) to de.buchradar.app.ui.LocalStatusColors.current.uncertain
+                            "FEW_OFFERS" -> "vereinzelt" to scheme.onSurfaceVariant
                             "NOT_AVAILABLE", "NOT_BUYING" -> "Kein Ankauf" to scheme.onSurfaceVariant
                             "NO_OFFERS" -> "keine Angebote" to scheme.onSurfaceVariant
                             "ERROR" -> "Fehlgeschlagen" to scheme.error
@@ -393,4 +392,15 @@ private fun SectionStart(title: String) {
         HorizontalDivider()
         SectionTitle(title)
     }
+}
+
+/**
+ * eBay rows in the history list: fewer than five offers name no price (like the details hint), title-search offers
+ * may be another edition and stay apart from exact-ISBN offers.
+ */
+internal fun ebayStatus(row: de.buchradar.app.data.CheckHistory): String = when {
+    row.source != de.buchradar.app.data.CheckHistory.SOURCE_EBAY || row.status != "OFFERS" -> row.status
+    (row.offers ?: 0) < de.buchradar.app.network.EbayPriceHint.MIN_COMPARABLE -> "FEW_OFFERS"
+    row.detail == de.buchradar.app.network.EbayPriceSource.DETAIL_BY_TITLE -> "SIMILAR_OFFERS"
+    else -> row.status
 }

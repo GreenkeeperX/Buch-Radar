@@ -140,6 +140,11 @@ class EbayPriceHintTest {
         val similar = exact.copy(checkedAt = 2_000, priceCents = 500, offers = 3, detail = EbayPriceSource.DETAIL_BY_TITLE)
         val ebay = priceSeries(emptyList(), listOf(exact, similar)).first { it.id == "ebay" }
         assertEquals(listOf(900, 0), ebay.points.map { it.cents })
+        val few = exact.copy(checkedAt = 3_000, offers = 2)
+        assertEquals(listOf(900, 0), priceSeries(emptyList(), listOf(exact, few)).first { it.id == "ebay" }.points.map { it.cents })
+        assertEquals("FEW_OFFERS", de.buchradar.app.ebayStatus(few))
+        assertEquals("SIMILAR_OFFERS", de.buchradar.app.ebayStatus(similar.copy(offers = 6)))
+        assertEquals("OFFERS", de.buchradar.app.ebayStatus(exact))
     }
 
     @Test fun volumeNumbersStay() {
