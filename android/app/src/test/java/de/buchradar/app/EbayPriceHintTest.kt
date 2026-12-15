@@ -120,6 +120,23 @@ class EbayPriceHintTest {
             EbayPriceHint.similar("Die drei ???: Das Gespensterschloss", "Christoph Rohrbach", series).map { it.title })
     }
 
+    @Test fun onlyOneLookupPerIsbnAtATime() = runBlocking {
+        var inner: Boolean? = null
+        val outer = EbayPriceSource.alone("9783257229530") { inner = EbayPriceSource.alone("9783257229530") { } }
+        assertTrue(outer); assertEquals(false, inner)
+        assertTrue(EbayPriceSource.alone("9783257229530") { }) // free again afterwards, also after a failure:
+        try { EbayPriceSource.alone("9783257229530") { error("x") } } catch (expected: IllegalStateException) { }
+        assertTrue(EbayPriceSource.alone("9783257229530") { })
+    }
+
+    @Test fun similarEditionEndsTheExactPriceInTheChart() {
+        val exact = de.buchradar.app.data.CheckHistory(isbn = "9783257229530", checkedAt = 1_000, status = "OFFERS", priceCents = 900, offers = 5,
+            source = de.buchradar.app.data.CheckHistory.SOURCE_EBAY)
+        val similar = exact.copy(checkedAt = 2_000, priceCents = 500, offers = 3, detail = EbayPriceSource.DETAIL_BY_TITLE)
+        val ebay = priceSeries(emptyList(), listOf(exact, similar)).first { it.id == "ebay" }
+        assertEquals(listOf(900, 0), ebay.points.map { it.cents })
+    }
+
     @Test fun volumeNumbersStay() {
         val books = listOf(item("3.00", "1.00", "Die Chronik Band V Muster"), item("3.00", "1.00", "Die Chronik Band VI Muster"))
         assertEquals(listOf("Die Chronik Band V Muster"), EbayPriceHint.similar("Die Chronik: Band V", "Max Muster", books).map { it.title })

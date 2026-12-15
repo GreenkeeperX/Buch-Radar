@@ -173,7 +173,11 @@ object BuonoSource : BuyerSource {
         val p = prefs(context); val wasOpen = p.getBoolean("buono_search_open", false)
         if (wasOpen) kotlinx.coroutines.delay(5_000L) else p.edit().putLong("buono_search_try", System.currentTimeMillis()).apply()
         val shops = Buono.search(fetch("https://getbuono.com/search?q=$isbn"), isbn)
-        val offers = shops?.let { it + listOfNotNull(Buono.vinted(fetch("https://getbuono.com/search/vinted/$isbn"))?.offer) }
+        // Vinted is asked with the daily test and then only while it answers, so a refusing endpoint is not hit per book.
+        val askVinted = !wasOpen || !p.getBoolean("buono_search_vinted_off", false)
+        val vinted = if (askVinted) Buono.vinted(fetch("https://getbuono.com/search/vinted/$isbn")) else null
+        if (askVinted) p.edit().putBoolean("buono_search_vinted_off", vinted == null).apply()
+        val offers = shops?.let { it + listOfNotNull(vinted?.offer) }
         p.edit().putBoolean("buono_search_open", offers != null).apply()
         if (offers != null && !wasOpen) de.buchradar.app.AppLog.add(context, "BUONO: Buchseite gestört, Suche antwortet als Ausweichweg")
         if (offers == null) de.buchradar.app.AppLog.add(context, "BUONO: Buchseite gestört, Ausweich-Suche ebenfalls nicht verfügbar")

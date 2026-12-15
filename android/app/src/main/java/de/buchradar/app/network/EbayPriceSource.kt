@@ -174,6 +174,18 @@ class EbayPriceSource(
     companion object {
         val SHARED_TOKENS = TokenCache()
 
+        private val busy = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+        /**
+         * Runs [block] (lookup and storing) unless the worker or the details screen is already at this ISBN; false
+         * when skipped. So an older answer can never be stored after a newer one for the same book.
+         */
+        suspend fun alone(isbn: String, block: suspend () -> Unit): Boolean {
+            if (!busy.add(isbn)) return false
+            try { block() } finally { busy.remove(isbn) }
+            return true
+        }
+
         /**
          * Price plus shipping in cents for comparable fixed-price offers in euro. An offer counts only with a known
          * shipping cost in euro (0 for free shipping); calculated or missing shipping would understate the price.
@@ -210,10 +222,12 @@ class EbayPriceSource(
             return Normalizer.normalize((words + surname).joinToString(" "), Normalizer.Form.NFC).lowercase(Locale.GERMANY).take(100)
         }
 
+        @Volatile private var oldCacheGone = false
+
         fun forApp(context: Context): EbayPriceSource {
             de.buchradar.app.access.AccessKeys.init(context)
             // Up to 0.16 summaries were kept in their own file for 7 days; the check history replaces it.
-            context.applicationContext.deleteSharedPreferences("buchradar_ebay_cache")
+            if (!oldCacheGone) { oldCacheGone = true; context.applicationContext.deleteSharedPreferences("buchradar_ebay_cache") }
             return EbayPriceSource(de.buchradar.app.access.AccessKeys.get(de.buchradar.app.access.Access.EBAY_APP_ID),
                 de.buchradar.app.access.AccessKeys.get(de.buchradar.app.access.Access.EBAY_CERT_ID),
                 guard = object : Guard {

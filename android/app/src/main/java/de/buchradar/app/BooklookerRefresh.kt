@@ -268,11 +268,15 @@ object BooklookerRefresh {
             // The details screen may have hit a limit meanwhile: honour its pause before every request.
             if (System.currentTimeMillis() < SourceGuard.pausedUntil(context, CheckHistory.SOURCE_EBAY)) break
             val book = byIsbn[isbn]
-            val summary = try { ebay.summary(isbn, book?.title, book?.author) } catch (error: kotlinx.coroutines.CancellationException) { throw error }
+            val asked = try {
+                de.buchradar.app.network.EbayPriceSource.alone(isbn) {
+                    dao.insertHistory(ebayRow(isbn, ebay.summary(isbn, book?.title, book?.author)))
+                }
+            } catch (error: kotlinx.coroutines.CancellationException) { throw error }
                 catch (stop: SourceStop) { AppLog.add(context, "${stop.message}; Pause"); return false }
                 catch (error: Exception) { AppLog.add(context, "eBay: Abfrage fehlgeschlagen (${error.javaClass.simpleName}); später erneut"); return false }
-            dao.insertHistory(ebayRow(isbn, summary))
-            done++
+            // Skipped: the details screen is asking for this book right now and stores its answer.
+            if (asked) done++
         }
         if (done > 0) AppLog.add(context, "eBay: $done Bücher abgefragt")
         return due.size > done

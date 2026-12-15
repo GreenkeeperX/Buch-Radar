@@ -83,8 +83,12 @@ fun BookDetailsScreen(
         // and stores the answer in the history.
         if (!ebayWorth || ebayRows == null || ebayRow != null) return@LaunchedEffect
         if (System.currentTimeMillis() < de.buchradar.app.network.SourceGuard.pausedUntil(context, de.buchradar.app.data.CheckHistory.SOURCE_EBAY)) return@LaunchedEffect
-        de.buchradar.app.domain.catchingOperation { ebay.summary(book.isbn, book.title, book.author) }
-            .onSuccess { summary -> dao.insertHistory(BooklookerRefresh.ebayRow(book.isbn, summary)) }
+        // Skipped while the regular check is at this book; its answer arrives through the observed row.
+        de.buchradar.app.domain.catchingOperation {
+            de.buchradar.app.network.EbayPriceSource.alone(book.isbn) {
+                dao.insertHistory(BooklookerRefresh.ebayRow(book.isbn, ebay.summary(book.isbn, book.title, book.author)))
+            }
+        }
     }
     val booklookerRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER).collectAsState(initial = emptyList())
     val booklookerRow = booklookerRows.firstOrNull { book.isbn.isNotBlank() && it.isbn == book.isbn && it.status != "INVALID" }
@@ -333,7 +337,11 @@ fun BookDetailsScreen(
                 val groups = de.buchradar.app.domain.HistoryGroups.of(
                     (history + buyerHistory.filter { it.status in setOf("BUYS", "NOT_BUYING", "OFFERS", "NO_OFFERS") })
                         .filter { it.source !in hiddenSources }
-                        .map { de.buchradar.app.domain.HistoryGroups.Span(it.status, it.priceCents, it.checkedAt, it.seenAt, it.error, it.source) })
+                        .map { de.buchradar.app.domain.HistoryGroups.Span(
+                            // eBay offers of similar editions (title search) stay apart from exact-ISBN offers.
+                            if (it.status == "OFFERS" && it.source == de.buchradar.app.data.CheckHistory.SOURCE_EBAY &&
+                                it.detail == de.buchradar.app.network.EbayPriceSource.DETAIL_BY_TITLE) "SIMILAR_OFFERS" else it.status,
+                            it.priceCents, it.checkedAt, it.seenAt, it.error, it.source) })
                 // A header right below the chart opens and closes the list; it stays on top while open.
                 if (groups.isNotEmpty()) item {
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -359,6 +367,7 @@ fun BookDetailsScreen(
                         val (label, color) = when (group.status) {
                             "AVAILABLE", "BUYS" -> formatEuro((group.priceCents ?: 0).toLong()) to status.success
                             "OFFERS" -> "ab " + formatEuro((group.priceCents ?: 0).toLong()) to de.buchradar.app.ui.LocalStatusColors.current.uncertain
+                            "SIMILAR_OFFERS" -> "ähnliche ab " + formatEuro((group.priceCents ?: 0).toLong()) to de.buchradar.app.ui.LocalStatusColors.current.uncertain
                             "NOT_AVAILABLE", "NOT_BUYING" -> "Kein Ankauf" to scheme.onSurfaceVariant
                             "NO_OFFERS" -> "keine Angebote" to scheme.onSurfaceVariant
                             "ERROR" -> "Fehlgeschlagen" to scheme.error

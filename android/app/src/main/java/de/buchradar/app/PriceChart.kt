@@ -51,8 +51,11 @@ data class PriceSeries(val id: String, val label: String, val points: List<Price
 /** Series per source from stored rows: Momox, each cash buyer, booklooker (cheapest used asking price). */
 fun priceSeries(momoxRows: List<CheckHistory>, allOtherRows: List<CheckHistory>): List<PriceSeries> {
     val momox = PriceSeries("momox", "Momox", PriceSteps.momox(momoxRows), dashed = false)
-    // eBay prices from the title search may belong to another edition: they are no price change of this ISBN.
-    val otherRows = allOtherRows.filterNot { it.source == CheckHistory.SOURCE_EBAY && it.detail == de.buchradar.app.network.EbayPriceSource.DETAIL_BY_TITLE }
+    // eBay prices from the title search may belong to another edition: for this ISBN they mean "no exact offer",
+    // which also ends an earlier exact price in the chart.
+    val otherRows = allOtherRows.map {
+        if (it.source == CheckHistory.SOURCE_EBAY && it.detail == de.buchradar.app.network.EbayPriceSource.DETAIL_BY_TITLE) it.copy(offers = 0) else it
+    }
     // One series per buyer: values of the same buyer through Werzahltmehr ("wzm-rebuy") only fill gaps of the direct ones.
     val others = otherRows.groupBy { row -> row.source.removePrefix("wzm-").takeIf { direct -> otherRows.any { it.source == direct } } ?: row.source }
         .map { (source, all) ->
