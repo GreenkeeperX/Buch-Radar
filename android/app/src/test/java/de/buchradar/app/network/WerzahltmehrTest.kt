@@ -40,4 +40,14 @@ class WerzahltmehrTest {
         assertFalse(BuyerMerge.disagree(211, 250))
         assertFalse(BuyerMerge.disagree(40, 120))   // > 50 % but under 1 €
     }
+
+    @Test fun emptyAnswerIsRecognised() {
+        // Werzahltmehr answers books it does not know with an empty list (seen 21.12.2026).
+        val (_, empty) = WerzahltmehrParse.event("42[\"results\",{\"version\":\"1.0.0\",\"productResults\":[]}]")!!
+        assertTrue(WerzahltmehrParse.isEmptyResult(empty))
+        assertTrue(WerzahltmehrParse.results(empty).isEmpty())
+        val (_, full) = WerzahltmehrParse.event("42[\"results\",{\"productResults\":[{\"identifier\":\"9783596294312\",\"providerPriceResults\":[]}]}]")!!
+        assertFalse(WerzahltmehrParse.isEmptyResult(full))
+        assertFalse(WerzahltmehrParse.isEmptyResult(null))
+    }
 }

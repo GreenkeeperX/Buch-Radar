@@ -47,6 +47,9 @@ object WerzahltmehrParse {
 
     fun sessionId(data: Any?): String? = (data as? Map<*, *>)?.get("sessionID") as? String
 
+    /** "results" event without any product: Werzahltmehr has no offers for the ISBN just asked (books it does not know). */
+    fun isEmptyResult(data: Any?): Boolean = ((data as? Map<*, *>)?.get("productResults") as? List<*>)?.isEmpty() == true
+
     /** "results" event → offers per ISBN-13. */
     fun results(data: Any?): Map<String, List<Offer>> {
         val products = (data as? Map<*, *>)?.get("productResults") as? List<*> ?: return emptyMap()
@@ -125,25 +128,31 @@ object WerzahltmehrSource {
         step = "Abholen"
         var sessionId: String? = null
         val out = mutableMapOf<String, List<WerzahltmehrParse.Offer>>()
+        var emptyAnswer = false
         suspend fun drain(): Map<String, List<WerzahltmehrParse.Offer>> {
             val found = mutableMapOf<String, List<WerzahltmehrParse.Offer>>()
             for (packet in WerzahltmehrParse.packets(call(context, get(poll), limited = false))) {
                 if (packet == "2") call(context, post(poll, "3", "text/plain;charset=UTF-8"), limited = false)
                 val (name, data) = WerzahltmehrParse.event(packet) ?: continue
                 if (name == "session") sessionId = WerzahltmehrParse.sessionId(data)
-                if (name == "results") found += WerzahltmehrParse.results(data)
+                if (name == "results") { found += WerzahltmehrParse.results(data); if (WerzahltmehrParse.isEmptyResult(data)) emptyAnswer = true }
             }
             return found
         }
         repeat(3) { if (sessionId == null) drain() }
         val id = sessionId ?: throw SourceGuard.fail(context, ID, SourceBackoff.Kind.FORMAT, "keine Sitzungsnummer")
         for (isbn in isbns) {
+            // Android stops a background job after a few minutes; ending in time keeps the answers and records the run.
+            if (System.currentTimeMillis() > deadline) break
             val body = org.json.JSONObject().put("messageId", id).put("identifiers", org.json.JSONArray().put(isbn)).toString()
             step = "Preisanfrage"
             call(context, post(CRAWL, body, "application/json"))
             step = "Abholen"
             val until = System.currentTimeMillis() + 30_000L
-            while (isbn !in out && System.currentTimeMillis() < until) out += drain()
+            emptyAnswer = false
+            while (isbn !in out && !emptyAnswer && System.currentTimeMillis() < until) out += drain()
+            // An explicit empty answer is a real result (no buyer knows the book); waiting would block the book forever.
+            if (isbn !in out && emptyAnswer) out[isbn] = emptyList()
             // No answer within 30 s: leave the book for the next run instead of recording "nobody buys".
             out[isbn]?.let { onResult(isbn, it) }
             delay(2_000)
