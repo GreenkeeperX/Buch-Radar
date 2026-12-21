@@ -48,10 +48,23 @@ object SourceHealth {
         return State(time("source_${source}_attempt"), time("source_${source}_success"), prefs.getString("source_${source}_failure", null))
     }
 
-    private val problemWords = Regex("(?i)fehlgeschlagen|fehler|pausiert|pause|unterbrochen|abgelehnt|gesperrt|nicht lesbar|HTTP [45]\\d\\d")
+    // Covers every failure text the app logs, including the error kinds from [kind] ("Zeitüberschreitung", "keine Verbindung",
+    // "Verbindung abgebrochen", "Störung beim Anbieter", "zu viele Anfragen"), which a first failure logs without a pause.
+    private val problemWords = Regex("(?i)fehlgeschlagen|fehler|pausiert|pause|unterbrochen|abgebrochen|abgelehnt|gesperrt|gestört|störung|" +
+        "nicht lesbar|nicht gefunden|nicht möglich|nicht verfügbar|nicht eingerichtet|zeitüberschreitung|keine verbindung|zu viele anfragen|" +
+        "format geändert|zu wenig speicher|kamerastart|ohne trefferliste|antwort unklar|HTTP [45]\\d\\d")
+    /** "Werzahltmehr: 3 von 5 Büchern mit Antwort": some books got no answer. */
+    private val partialAnswer = Regex("""(\d+) von (\d+) Büchern mit Antwort""")
 
-    /** Log lines worth a look (failures, pauses, rejections). */
-    fun isProblem(line: String): Boolean = problemWords.containsMatchIn(line)
+    /**
+     * Log lines worth a look (failures, pauses, rejections, missing answers). A run that ended because the phone itself
+     * had no internet is no failure of the source and stays plain.
+     */
+    fun isProblem(line: String): Boolean {
+        if (line.contains("zählt nicht als Störung") || line.contains("Handy ohne Internet")) return false
+        partialAnswer.find(line)?.let { m -> if (m.groupValues[1].toInt() < m.groupValues[2].toInt()) return true }
+        return problemWords.containsMatchIn(line)
+    }
 
     /** One line per source, e.g. "Letzter Versuch 30.11. 20:15 · letzter Erfolg 30.11. 20:15". */
     fun describe(state: State, format: (Long) -> String): String = when {
