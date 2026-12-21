@@ -141,6 +141,7 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                                 var packages by remember { mutableStateOf(prefs.getBoolean("notify_packages", true)) }
                                 SwitchRow("Wenn ein Ankäufer-Paket lohnt", packages) { packages = it; prefs.edit().putBoolean("notify_packages", it).apply() }
                             }
+                            item { Text("Ein Paket lohnt sich, wenn der Ankäufer-Mindestwert erreicht ist und nach Versand mindestens der Mindestwert oben übrig bleibt, ohne Mindestwert mindestens 5 €.", style = MaterialTheme.typography.bodyMedium) }
                             if (!automatic) item { Text("Für automatische Meldungen auch die regelmäßige Prüfung einschalten.") }
                             if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) item { Text("Android blockiert Benachrichtigungen für diese App.", color = MaterialTheme.colorScheme.error) }
                         }
