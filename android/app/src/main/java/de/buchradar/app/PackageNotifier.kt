@@ -36,7 +36,8 @@ object PackageNotifier {
         val permitted = (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
             manager.areNotificationsEnabled()
         val decision = PackageNotificationRules.decide(packages, prefs.getStringSet("notify_packages_reported", emptySet()).orEmpty().toSet(),
-            enabled = prefs.getBoolean("notifications", false) && prefs.getBoolean("notify_packages", true), permitted = permitted)
+            enabled = prefs.getBoolean("notifications", false) && prefs.getBoolean("notify_packages", true), permitted = permitted,
+            minNetCents = PackageNotificationRules.minNetCents(prefs.getBoolean("notify_threshold", false), prefs.getInt("notify_threshold_cents", 1_000)))
         prefs.edit().putStringSet("notify_packages_reported", decision.reported).apply()
         val notice = decision.notice ?: return
         val system = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
