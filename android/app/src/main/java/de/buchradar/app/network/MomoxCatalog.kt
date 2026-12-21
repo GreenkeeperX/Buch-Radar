@@ -142,4 +142,14 @@ object MomoxCatalog {
 
 /** [unknownFormat]: an answer the app cannot read; the book gets an error, repeated ones pause the queue. */
 class MomoxCheckException(message: String, cause: Throwable? = null, val retryable: Boolean = true, val pauseQueue: Boolean = false,
-    val retryAfterSeconds: Long? = null, val unknownFormat: Boolean = false) : Exception(message, cause)
+    val retryAfterSeconds: Long? = null, val unknownFormat: Boolean = false) : Exception(message, cause) {
+    /** No answer at all (DNS, timeout, broken connection), as opposed to an answer Momox gave. */
+    val networkFailure: Boolean get() = retryable && cause is java.io.IOException
+}
+
+/**
+ * A network failure while the phone itself has no working internet says nothing about Momox: the check waits for the
+ * connection and uses up none of the book's retries (otherwise a few minutes in a dead spot mark many books "Fehler").
+ */
+fun waitsForNetwork(error: Throwable?, phoneOnline: Boolean): Boolean =
+    !phoneOnline && (error as? MomoxCheckException)?.networkFailure == true

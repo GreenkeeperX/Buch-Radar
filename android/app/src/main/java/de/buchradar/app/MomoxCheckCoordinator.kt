@@ -8,6 +8,8 @@ import de.buchradar.app.data.*
 import de.buchradar.app.domain.catchingOperation
 import de.buchradar.app.network.MomoxCatalog
 import de.buchradar.app.network.MomoxCheckException
+import de.buchradar.app.network.SourceGuard
+import de.buchradar.app.network.waitsForNetwork
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -82,6 +84,11 @@ object MomoxCheckCoordinator {
             val check = result.getOrNull()
             val error = result.exceptionOrNull()
             val failure = error as? MomoxCheckException
+            if (waitsForNetwork(error, SourceGuard.phoneOnline(context))) {
+                // The worker runs again once Android reports a connection; the book keeps its retries and its status.
+                AppLog.add(context, "Momox: Handy ohne Internet, Prüfung wartet auf Verbindung")
+                return@withLock true
+            }
             if (error == null) SourceHealth.success(context, "momox")
             else SourceHealth.failure(context, "momox", error.message ?: SourceHealth.kind(error))
             unknownInRow = if (failure?.unknownFormat == true) unknownInRow + 1 else 0
