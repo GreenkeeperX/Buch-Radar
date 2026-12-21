@@ -32,7 +32,7 @@ class MomoxNotificationRulesTest {
         assertTrue(notice.text, notice.text.startsWith("1 Buch neu ankaufbar."))
     }
     @Test fun priceChangeAloneIsSilent() =
-        assertNull(decide(listOf(a.copy(currentPriceCents = 500), b), State(knownIsbns = setOf(a.isbn, b.isbn))).notice)
+        assertNull(decide(listOf(a.copy(currentPriceCents = 500), b), State(knownIsbns = setOf(a.isbn, b.isbn), aboveThreshold = true)).notice)
     @Test fun droppedBookIsSilentAndCountsAgainWhenBack() {
         val dropped = decide(listOf(a), State(knownIsbns = setOf(a.isbn, b.isbn)))
         assertNull(dropped.notice)
@@ -44,6 +44,20 @@ class MomoxNotificationRulesTest {
         val notice = decide(listOf(a, b, c), State(knownIsbns = setOf(a.isbn, b.isbn, c.isbn), aboveThreshold = false), settings).notice!!
         assertTrue(notice.text, notice.text.startsWith("Momox kauft jetzt 3 Bücher"))
     }
+    @Test fun cheapNewBookBelowMomoxMinimumIsSilent() {
+        // 0,15 € for one book: Momox would not take an order this small, so no notice.
+        val result = decide(listOf(book("9783596294312", 15)), settings = on.copy(thresholdOn = true, thresholdCents = 1_500))
+        assertNull(result.notice)
+        assertEquals(setOf("9783596294312"), result.state.knownIsbns)
+        assertNull(decide(listOf(a, c)).notice)
+    }
+    @Test fun reachingMomoxMinimumWithoutThresholdReportsOnce() {
+        val first = decide(listOf(a, b), State(knownIsbns = setOf(a.isbn)))
+        assertNotNull(first.notice)
+        assertNull(decide(listOf(a, b), first.state).notice)
+    }
+    @Test fun newBookBelowChosenThresholdIsSilent() =
+        assertNull(decide(listOf(a, b), settings = on.copy(thresholdOn = true, thresholdCents = 1_500)).notice)
     @Test fun thresholdAlreadyReachedIsSilent() {
         val settings = on.copy(thresholdOn = true, thresholdCents = 1_000)
         assertNull(decide(listOf(a, b), State(knownIsbns = setOf(a.isbn, b.isbn), aboveThreshold = true), settings).notice)

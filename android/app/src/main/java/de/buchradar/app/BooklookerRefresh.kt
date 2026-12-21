@@ -54,11 +54,17 @@ object BooklookerRefresh {
         return consent && !prefs.getBoolean("fetch_off_${buyer.id}", false)
     }
 
+    /** eBay and booklooker run with their access by default; switched off they are neither asked nor shown. */
+    val MARKETS = listOf(CheckHistory.SOURCE_EBAY to "eBay", CheckHistory.SOURCE_BOOKLOOKER to "booklooker")
+    fun marketOn(context: Context, id: String): Boolean = settings(context).getBoolean("source_$id", true)
+    fun setMarket(context: Context, id: String, on: Boolean) = settings(context).edit().putBoolean("source_$id", on).apply()
+
     fun setFetching(context: Context, id: String, on: Boolean) = settings(context).edit().putBoolean("fetch_off_$id", !on).apply()
     fun fetchingOff(context: Context, id: String) = settings(context).getBoolean("fetch_off_$id", false)
 
     /** Sources whose values are shown (hidden buyers disappear everywhere; Werzahltmehr values follow both switches). */
     fun shown(context: Context, source: String): Boolean {
+        if (MARKETS.any { it.first == source } && !marketOn(context, source)) return false
         val direct = source.removePrefix("wzm-")
         val buyer = Buyers.all.firstOrNull { it.id == direct }
         if (buyer != null && !enabled(context, buyer)) return false
@@ -87,7 +93,8 @@ object BooklookerRefresh {
         AccessKeys.init(context)
         if (!now && !automatic(context)) return
         val lifted = SourceGuard.liftFormatPausesAfterUpdate(context, SourceHealth.SOURCES.map { it.first })
-        if (!BooklookerSource.enabled() && !anyBuyer(context) && !de.buchradar.app.network.EbayPriceSource.forApp(context).enabled) return
+        if (!(BooklookerSource.enabled() && marketOn(context, CheckHistory.SOURCE_BOOKLOOKER)) && !anyBuyer(context) &&
+            !(de.buchradar.app.network.EbayPriceSource.forApp(context).enabled && marketOn(context, CheckHistory.SOURCE_EBAY))) return
         val builder = OneTimeWorkRequestBuilder<BooklookerWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
@@ -122,8 +129,8 @@ object BooklookerRefresh {
         if (fetches(context, BuonoSource)) jobs += BuonoSource.id to { runBuono(context) }
         if (fetches(context, BookbotSource)) jobs += BookbotSource.id to { runBookbot(context) }
         if (fetches(context, WerzahltmehrBuyer)) jobs += WerzahltmehrBuyer.id to { runWerzahltmehr(context) }
-        jobs += CheckHistory.SOURCE_EBAY to { runEbay(context) }
-        jobs += CheckHistory.SOURCE_BOOKLOOKER to { runBooklooker(context) }
+        if (marketOn(context, CheckHistory.SOURCE_EBAY)) jobs += CheckHistory.SOURCE_EBAY to { runEbay(context) }
+        if (marketOn(context, CheckHistory.SOURCE_BOOKLOOKER)) jobs += CheckHistory.SOURCE_BOOKLOOKER to { runBooklooker(context) }
         val gate = kotlinx.coroutines.sync.Semaphore(PARALLEL)
         val started = System.currentTimeMillis()
         val left = kotlinx.coroutines.coroutineScope {

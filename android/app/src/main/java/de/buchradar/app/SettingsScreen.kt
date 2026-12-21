@@ -136,7 +136,7 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                         } }
                         if (notifications) {
                             item { ChoiceMenu(if(threshold == 0) "Ohne Mindestwert" else "Ab ${threshold / 100} €", listOf("0" to "Ohne Mindestwert", "1000" to "Ab 10 €", "1500" to "Ab 15 €")) { threshold = it.toInt(); prefs.edit().putBoolean("notify_threshold", threshold > 0).putInt("notify_threshold_cents", threshold).apply() } }
-                            item { Text("10 €: Mindestankaufswert. Die Momox-Bücherseite nennt 15 € für Abholung. Maßgeblich sind die Bedingungen beim Verkauf. Klappt die Prüfung wiederholt nicht, meldet die App das einmal, unabhängig vom Mindestwert.", style = MaterialTheme.typography.bodyMedium) }
+                            item { Text("Momox-Bücher meldet die App erst, wenn sie zusammen mindestens den Mindestwert erreichen, ohne Mindestwert ab 10 € (Mindestankaufswert). Die Momox-Bücherseite nennt 15 € für Abholung. Maßgeblich sind die Bedingungen beim Verkauf. Klappt die Prüfung wiederholt nicht, meldet die App das einmal, unabhängig vom Mindestwert.", style = MaterialTheme.typography.bodyMedium) }
                             item {
                                 var packages by remember { mutableStateOf(prefs.getBoolean("notify_packages", true)) }
                                 SwitchRow("Wenn ein Ankäufer-Paket lohnt", packages) { packages = it; prefs.edit().putBoolean("notify_packages", it).apply() }
@@ -177,17 +177,24 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                                 SwitchRow(buyer.label + " anzeigen", on) {
                                     on = it; prefs.edit().putBoolean(buyer.prefKey, it).apply()
                                     // Switching a buyer on is the consent to send it ISBNs; it stays after hiding it again.
-                                    if (it) { prefs.edit().putBoolean("fetch_consent_${buyer.id}", true).apply(); BooklookerRefresh.schedule(context, now = true) }
+                                    if (it) { prefs.edit().putBoolean("fetch_consent_${buyer.id}", true).apply(); BooklookerRefresh.schedule(context, now = true); announceFetch(context, buyer.label) }
                                 }
                             }
                         }
                         // Marketplaces and estimates stay opt-in: switched off they are not asked at all.
                         item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Marktplätze und Schätzungen") }
                         item { Text("Diese Quellen fragt die App nur ab, wenn sie eingeschaltet sind.", style = MaterialTheme.typography.bodyMedium) }
+                        // eBay and booklooker: on by default once their access is set; off means neither asked nor shown.
+                        BooklookerRefresh.MARKETS.forEach { (id, label) ->
+                            item(key = "market_$id") {
+                                var on by remember { mutableStateOf(BooklookerRefresh.marketOn(context, id)) }
+                                SwitchRow("$label abfragen und anzeigen", on) { on = it; BooklookerRefresh.setMarket(context, id, it); if (it) { BooklookerRefresh.schedule(context, now = true); announceFetch(context, label) } }
+                            }
+                        }
                         de.buchradar.app.network.Buyers.all.filter { BooklookerRefresh.isOptInSource(it) }.sortedBy { it.label.lowercase() }.forEach { buyer ->
                             item(key = "buyer_${buyer.id}") {
                                 var on by remember { mutableStateOf(prefs.getBoolean(buyer.prefKey, false)) }
-                                SwitchRow(buyer.label + " abfragen", on) { on = it; prefs.edit().putBoolean(buyer.prefKey, it).apply(); if (it) BooklookerRefresh.schedule(context, now = true) }
+                                SwitchRow(buyer.label + " abfragen", on) { on = it; prefs.edit().putBoolean(buyer.prefKey, it).apply(); if (it) { BooklookerRefresh.schedule(context, now = true); announceFetch(context, buyer.label) } }
                             }
                         }
                     }
@@ -214,7 +221,7 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                     "access" -> accessPage(accessState, testAccess)
                     "privacy" -> {
                         item { de.buchradar.app.ui.SectionTitle("Kamera"); Text("Barcode und Text werden auf dem Gerät erkannt. Kamerabilder werden nicht hochgeladen. Bei einem einzelnen Buch vergleicht die App das Foto auf dem Gerät mit den Katalogcovern der Treffer (OpenCV, Apache-2.0); das Foto wird danach verworfen. Findet die Suche nichts Passendes, liest die App den Titel zusätzlich mit Tesseract (Apache-2.0) für alte Schriften, ebenfalls nur auf dem Gerät.") }
-                        item { de.buchradar.app.ui.SectionTitle("Online-Suche"); Text("Suchtext oder ISBN werden an Open Library, Google Books und bei Bedarf die Deutsche Nationalbibliothek gesendet. Die Dienste erhalten dabei auch die Netzwerkadresse. Momox erhält die zu prüfende ISBN. Die Ankäufer Buchlando, Buchmaxe, rebuy, Studibuch und Werzahltmehr erhalten höchstens einmal täglich die ISBNs deiner unverkauften Bücher, sobald du sie einmal eingeschaltet hast, auch wenn sie danach ausgeblendet sind (Abruf unter Quellen pausierbar). Bookbot, BUONO und Kleinanzeigen nur, wenn eingeschaltet; booklooker und eBay nur mit eingetragenem Zugang. Suche und Ankaufspreise benötigen Internet.") }
+                        item { de.buchradar.app.ui.SectionTitle("Online-Suche"); Text("Suchtext oder ISBN werden an Open Library, Google Books und bei Bedarf die Deutsche Nationalbibliothek gesendet. Die Dienste erhalten dabei auch die Netzwerkadresse. Momox erhält die zu prüfende ISBN. Die Ankäufer Buchlando, Buchmaxe, rebuy, Studibuch und Werzahltmehr erhalten höchstens einmal täglich die ISBNs deiner unverkauften Bücher, sobald du sie einmal eingeschaltet hast, auch wenn sie danach ausgeblendet sind (Abruf unter Quellen pausierbar). Bookbot, BUONO und Kleinanzeigen nur, wenn eingeschaltet; booklooker und eBay nur mit eingetragenem Zugang und solange sie eingeschaltet sind. Suche und Ankaufspreise benötigen Internet.") }
                         item { de.buchradar.app.ui.SectionTitle("Deine Daten"); Text("Die Bücherliste bleibt lokal. Offene Regal-Funde werden mit erkanntem Text und Katalogtreffern lokal gespeichert, ohne Kameraaufnahmen. Sie sind nicht Teil des Bücherlisten-Exports oder der Systemsicherung. Android kann Einstellungen gemäß deinen Geräteoptionen sichern. Bücherliste, Diagnose, offene Prüfaufträge und eingetragene Zugänge sind von der Systemsicherung ausgeschlossen. Für einen Gerätewechsel bitte die Bücherliste exportieren und auf dem neuen Gerät importieren. Exportierte Bücherlisten enthalten deinen privaten Bestand.") }
                         item { de.buchradar.app.ui.SectionTitle("Ankauf"); Text("Bücher-Radar verkauft keine Bücher automatisch. Ein angezeigtes Angebot ersetzt nicht die Prüfung von Ausgabe und Zustand beim Verkaufsabschluss bei Momox.") }
                         item {
@@ -321,6 +328,10 @@ private fun SourcesSummary(context: Context, startOpen: Boolean = false) {
         }
     }
 }
+
+/** Switching a source on starts its run at once in the background; say so, since nothing else shows it. Toasts show two lines at most. */
+private fun announceFetch(context: Context, label: String) =
+    android.widget.Toast.makeText(context, "$label wird jetzt abgefragt. Stand: Einstellungen → Quellen.", android.widget.Toast.LENGTH_LONG).show()
 
 /** Compact source status: coloured dot (green ok, red failure, grey unused), name, short text. */
 @Composable
