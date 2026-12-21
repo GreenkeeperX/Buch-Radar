@@ -184,6 +184,13 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                         // Marketplaces and estimates stay opt-in: switched off they are not asked at all.
                         item { HorizontalDivider(); de.buchradar.app.ui.SectionTitle("Marktplätze und Schätzungen") }
                         item { Text("Diese Quellen fragt die App nur ab, wenn sie eingeschaltet sind.", style = MaterialTheme.typography.bodyMedium) }
+                        // eBay and booklooker: on by default once their access is set; off means neither asked nor shown.
+                        BooklookerRefresh.MARKETS.forEach { (id, label) ->
+                            item(key = "market_$id") {
+                                var on by remember { mutableStateOf(BooklookerRefresh.marketOn(context, id)) }
+                                SwitchRow("$label abfragen und anzeigen", on) { on = it; BooklookerRefresh.setMarket(context, id, it); if (it) BooklookerRefresh.schedule(context, now = true) }
+                            }
+                        }
                         de.buchradar.app.network.Buyers.all.filter { BooklookerRefresh.isOptInSource(it) }.sortedBy { it.label.lowercase() }.forEach { buyer ->
                             item(key = "buyer_${buyer.id}") {
                                 var on by remember { mutableStateOf(prefs.getBoolean(buyer.prefKey, false)) }
@@ -214,7 +221,7 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                     "access" -> accessPage(accessState, testAccess)
                     "privacy" -> {
                         item { de.buchradar.app.ui.SectionTitle("Kamera"); Text("Barcode und Text werden auf dem Gerät erkannt. Kamerabilder werden nicht hochgeladen. Bei einem einzelnen Buch vergleicht die App das Foto auf dem Gerät mit den Katalogcovern der Treffer (OpenCV, Apache-2.0); das Foto wird danach verworfen. Findet die Suche nichts Passendes, liest die App den Titel zusätzlich mit Tesseract (Apache-2.0) für alte Schriften, ebenfalls nur auf dem Gerät.") }
-                        item { de.buchradar.app.ui.SectionTitle("Online-Suche"); Text("Suchtext oder ISBN werden an Open Library, Google Books und bei Bedarf die Deutsche Nationalbibliothek gesendet. Die Dienste erhalten dabei auch die Netzwerkadresse. Momox erhält die zu prüfende ISBN. Die Ankäufer Buchlando, Buchmaxe, rebuy, Studibuch und Werzahltmehr erhalten höchstens einmal täglich die ISBNs deiner unverkauften Bücher, sobald du sie einmal eingeschaltet hast, auch wenn sie danach ausgeblendet sind (Abruf unter Quellen pausierbar). Bookbot, BUONO und Kleinanzeigen nur, wenn eingeschaltet; booklooker und eBay nur mit eingetragenem Zugang. Suche und Ankaufspreise benötigen Internet.") }
+                        item { de.buchradar.app.ui.SectionTitle("Online-Suche"); Text("Suchtext oder ISBN werden an Open Library, Google Books und bei Bedarf die Deutsche Nationalbibliothek gesendet. Die Dienste erhalten dabei auch die Netzwerkadresse. Momox erhält die zu prüfende ISBN. Die Ankäufer Buchlando, Buchmaxe, rebuy, Studibuch und Werzahltmehr erhalten höchstens einmal täglich die ISBNs deiner unverkauften Bücher, sobald du sie einmal eingeschaltet hast, auch wenn sie danach ausgeblendet sind (Abruf unter Quellen pausierbar). Bookbot, BUONO und Kleinanzeigen nur, wenn eingeschaltet; booklooker und eBay nur mit eingetragenem Zugang und solange sie eingeschaltet sind. Suche und Ankaufspreise benötigen Internet.") }
                         item { de.buchradar.app.ui.SectionTitle("Deine Daten"); Text("Die Bücherliste bleibt lokal. Offene Regal-Funde werden mit erkanntem Text und Katalogtreffern lokal gespeichert, ohne Kameraaufnahmen. Sie sind nicht Teil des Bücherlisten-Exports oder der Systemsicherung. Android kann Einstellungen gemäß deinen Geräteoptionen sichern. Bücherliste, Diagnose, offene Prüfaufträge und eingetragene Zugänge sind von der Systemsicherung ausgeschlossen. Für einen Gerätewechsel bitte die Bücherliste exportieren und auf dem neuen Gerät importieren. Exportierte Bücherlisten enthalten deinen privaten Bestand.") }
                         item { de.buchradar.app.ui.SectionTitle("Ankauf"); Text("Bücher-Radar verkauft keine Bücher automatisch. Ein angezeigtes Angebot ersetzt nicht die Prüfung von Ausgabe und Zustand beim Verkaufsabschluss bei Momox.") }
                         item {

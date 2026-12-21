@@ -72,7 +72,7 @@ fun BookDetailsScreen(
     // null until Room has answered, so a slow first emission never looks like "no stored eBay price".
     val ebayRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_EBAY).collectAsState(initial = null)
     val ebayRow = ebayRows?.firstOrNull { book.isbn.isNotBlank() && it.isbn == book.isbn }
-    val ebayWorth = ebay.enabled && book.soldAt == null && de.buchradar.app.network.EbayPriceHint.worthAsking(book.isbn.isNotBlank(), offer)
+    val ebayWorth = ebay.enabled && BooklookerRefresh.marketOn(context, de.buchradar.app.data.CheckHistory.SOURCE_EBAY) && book.soldAt == null && de.buchradar.app.network.EbayPriceHint.worthAsking(book.isbn.isNotBlank(), offer)
     // Derived from the observed row, so a confirmed unchanged result shows its new date at once.
     val ebayHint = ebayRow?.takeIf { ebayWorth }?.let { row ->
         de.buchradar.app.network.EbayPriceHint.hint(row.priceCents?.let { de.buchradar.app.network.EbayPriceHint.Summary(row.offers ?: 0, it, it, it,
@@ -90,9 +90,10 @@ fun BookDetailsScreen(
             }
         }
     }
+    val booklookerOn = BooklookerRefresh.marketOn(context, de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER)
     val booklookerRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER).collectAsState(initial = emptyList())
-    val booklookerRow = booklookerRows.firstOrNull { book.isbn.isNotBlank() && it.isbn == book.isbn && it.status != "INVALID" }
-    val similarRow = booklookerRows.firstOrNull { book.isbn.isBlank() && it.isbn == de.buchradar.app.network.Booklooker.bookKey(book.id) }
+    val booklookerRow = booklookerRows.firstOrNull { booklookerOn && book.isbn.isNotBlank() && it.isbn == book.isbn && it.status != "INVALID" }
+    val similarRow = booklookerRows.firstOrNull { booklookerOn && book.isbn.isBlank() && it.isbn == de.buchradar.app.network.Booklooker.bookKey(book.id) }
     val bookbotRows by dao.observeLatest("bookbot").collectAsState(initial = emptyList())
     val buonoRows by dao.observeLatest("buono").collectAsState(initial = emptyList())
     val kleinanzeigenRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_KLEINANZEIGEN).collectAsState(initial = emptyList())
@@ -109,7 +110,7 @@ fun BookDetailsScreen(
         .sortedWith(compareByDescending<de.buchradar.app.data.CheckHistory> { it.priceCents ?: -1 }.thenBy { it.source })
     var booklookerSimilar by remember(book.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(book.id, book.title, book.author) {
-        booklookerSimilar = if (book.isbn.isBlank() && book.soldAt == null)
+        booklookerSimilar = if (book.isbn.isBlank() && book.soldAt == null && BooklookerRefresh.marketOn(context, de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER))
             de.buchradar.app.domain.catchingOperation { de.buchradar.app.network.BooklookerSimilar.line(context, book) }.getOrNull() else null
     }
     val scope = rememberCoroutineScope()

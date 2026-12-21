@@ -216,7 +216,8 @@ class MainActivity : ComponentActivity() {
                 val offerHistory by dao.observeOffers().collectAsState(initial = emptyList())
                 val offersByIsbn = remember(offerHistory) { offerHistory.groupBy { it.isbn } }
                 val booklookerRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER).collectAsState(initial = emptyList())
-                val booklookerByIsbn = remember(booklookerRows) { booklookerRows.associateBy { it.isbn } }
+                // booklooker switched off in the settings: its stored prices disappear from the list as well.
+                val booklookerByIsbn = remember(booklookerRows) { if (BooklookerRefresh.marketOn(context, de.buchradar.app.data.CheckHistory.SOURCE_BOOKLOOKER)) booklookerRows.associateBy { it.isbn } else emptyMap() }
                 val kleinanzeigenRows by dao.observeLatest(de.buchradar.app.data.CheckHistory.SOURCE_KLEINANZEIGEN).collectAsState(initial = emptyList())
                 val kleinanzeigenByKey = remember(kleinanzeigenRows) { kleinanzeigenRows.associate { it.isbn to de.buchradar.app.network.Kleinanzeigen.Summary.decode(it.detail) } }
                 val allBuyerRows by dao.observeLatestBuyers().collectAsState(initial = emptyList())
@@ -366,7 +367,7 @@ class MainActivity : ComponentActivity() {
                         val dueBuyers = de.buchradar.app.network.Buyers.all.filter { BooklookerRefresh.fetches(context, it) && BooklookerRefresh.enabled(context, it) }
                             .maxOfOrNull { maxOf(0, total - (fresh[it.id] ?: 0)) } ?: 0
                         // eBay counts due books the same way as its regular check.
-                        val ebayDue = if (!de.buchradar.app.network.EbayPriceSource.forApp(context).enabled ||
+                        val ebayDue = if (!de.buchradar.app.network.EbayPriceSource.forApp(context).enabled || !BooklookerRefresh.marketOn(context, de.buchradar.app.data.CheckHistory.SOURCE_EBAY) ||
                             System.currentTimeMillis() < de.buchradar.app.network.SourceGuard.pausedUntil(context, de.buchradar.app.data.CheckHistory.SOURCE_EBAY)) 0 else catchingOperation {
                             val latest = dao.latest(de.buchradar.app.data.CheckHistory.SOURCE_EBAY).associate { it.isbn to it.seenAt }
                             de.buchradar.app.network.Booklooker.due(books.map { it.isbn to it.soldAt }, latest, System.currentTimeMillis(), BooklookerRefresh.intervalMillis(context))
