@@ -177,7 +177,7 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                                 SwitchRow(buyer.label + " anzeigen", on) {
                                     on = it; prefs.edit().putBoolean(buyer.prefKey, it).apply()
                                     // Switching a buyer on is the consent to send it ISBNs; it stays after hiding it again.
-                                    if (it) { prefs.edit().putBoolean("fetch_consent_${buyer.id}", true).apply(); BooklookerRefresh.schedule(context, now = true) }
+                                    if (it) { prefs.edit().putBoolean("fetch_consent_${buyer.id}", true).apply(); BooklookerRefresh.schedule(context, now = true); announceFetch(context, buyer.label) }
                                 }
                             }
                         }
@@ -188,13 +188,13 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                         BooklookerRefresh.MARKETS.forEach { (id, label) ->
                             item(key = "market_$id") {
                                 var on by remember { mutableStateOf(BooklookerRefresh.marketOn(context, id)) }
-                                SwitchRow("$label abfragen und anzeigen", on) { on = it; BooklookerRefresh.setMarket(context, id, it); if (it) BooklookerRefresh.schedule(context, now = true) }
+                                SwitchRow("$label abfragen und anzeigen", on) { on = it; BooklookerRefresh.setMarket(context, id, it); if (it) { BooklookerRefresh.schedule(context, now = true); announceFetch(context, label) } }
                             }
                         }
                         de.buchradar.app.network.Buyers.all.filter { BooklookerRefresh.isOptInSource(it) }.sortedBy { it.label.lowercase() }.forEach { buyer ->
                             item(key = "buyer_${buyer.id}") {
                                 var on by remember { mutableStateOf(prefs.getBoolean(buyer.prefKey, false)) }
-                                SwitchRow(buyer.label + " abfragen", on) { on = it; prefs.edit().putBoolean(buyer.prefKey, it).apply(); if (it) BooklookerRefresh.schedule(context, now = true) }
+                                SwitchRow(buyer.label + " abfragen", on) { on = it; prefs.edit().putBoolean(buyer.prefKey, it).apply(); if (it) { BooklookerRefresh.schedule(context, now = true); announceFetch(context, buyer.label) } }
                             }
                         }
                     }
@@ -328,6 +328,10 @@ private fun SourcesSummary(context: Context, startOpen: Boolean = false) {
         }
     }
 }
+
+/** Switching a source on starts its run at once in the background; say so, since nothing else shows it. */
+private fun announceFetch(context: Context, label: String) =
+    android.widget.Toast.makeText(context, "$label wird jetzt im Hintergrund abgefragt. Den Stand zeigt Einstellungen → Quellen.", android.widget.Toast.LENGTH_LONG).show()
 
 /** Compact source status: coloured dot (green ok, red failure, grey unused), name, short text. */
 @Composable

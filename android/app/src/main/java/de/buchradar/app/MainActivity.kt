@@ -357,27 +357,30 @@ class MainActivity : ComponentActivity() {
                     imeAction = if (!showSoldBooks && inputAction is BookInput.AddIsbn) ImeAction.Done else ImeAction.Search
                 )
                 val searchKeyboardActions = KeyboardActions(onDone = { submitField() }, onSearch = { submitField() })
+                // How many books the other sources still have due in this cycle (largest gap of one switched-on buyer, or eBay).
+                val otherSourcesDue: suspend () -> Int = {
+                    val total = books.mapNotNull { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it.isbn) }.distinct().size
+                    val fresh = catchingOperation { dao.sourceProgress(System.currentTimeMillis() - BooklookerRefresh.intervalMillis(context)) }.getOrDefault(emptyList())
+                        .groupBy { it.source.removePrefix("wzm-") }.mapValues { (_, r) -> r.maxOf { it.books } }
+                    val dueBuyers = de.buchradar.app.network.Buyers.all.filter { BooklookerRefresh.fetches(context, it) && BooklookerRefresh.enabled(context, it) }
+                        .maxOfOrNull { maxOf(0, total - (fresh[it.id] ?: 0)) } ?: 0
+                    // eBay counts due books the same way as its regular check.
+                    val ebayDue = if (!de.buchradar.app.network.EbayPriceSource.forApp(context).enabled || !BooklookerRefresh.marketOn(context, de.buchradar.app.data.CheckHistory.SOURCE_EBAY) ||
+                        System.currentTimeMillis() < de.buchradar.app.network.SourceGuard.pausedUntil(context, de.buchradar.app.data.CheckHistory.SOURCE_EBAY)) 0 else catchingOperation {
+                        val latest = dao.latest(de.buchradar.app.data.CheckHistory.SOURCE_EBAY).associate { it.isbn to it.seenAt }
+                        de.buchradar.app.network.Booklooker.due(books.map { it.isbn to it.soldAt }, latest, System.currentTimeMillis(), BooklookerRefresh.intervalMillis(context))
+                            .count { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it) == it }
+                    }.getOrDefault(0)
+                    maxOf(dueBuyers, ebayDue)
+                }
                 val runMomoxCheck: (List<BookEntity>) -> Unit = { snapshot ->
                     // Momox may be up to date while other buyers still have books due: those are asked anyway.
                     if (snapshot.isEmpty()) scope.launch {
-                        // How many books the other buyers still have due in this cycle (largest gap of one switched-on buyer).
-                        val total = books.mapNotNull { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it.isbn) }.distinct().size
-                        val fresh = catchingOperation { dao.sourceProgress(System.currentTimeMillis() - BooklookerRefresh.intervalMillis(context)) }.getOrDefault(emptyList())
-                            .groupBy { it.source.removePrefix("wzm-") }.mapValues { (_, r) -> r.maxOf { it.books } }
-                        val dueBuyers = de.buchradar.app.network.Buyers.all.filter { BooklookerRefresh.fetches(context, it) && BooklookerRefresh.enabled(context, it) }
-                            .maxOfOrNull { maxOf(0, total - (fresh[it.id] ?: 0)) } ?: 0
-                        // eBay counts due books the same way as its regular check.
-                        val ebayDue = if (!de.buchradar.app.network.EbayPriceSource.forApp(context).enabled || !BooklookerRefresh.marketOn(context, de.buchradar.app.data.CheckHistory.SOURCE_EBAY) ||
-                            System.currentTimeMillis() < de.buchradar.app.network.SourceGuard.pausedUntil(context, de.buchradar.app.data.CheckHistory.SOURCE_EBAY)) 0 else catchingOperation {
-                            val latest = dao.latest(de.buchradar.app.data.CheckHistory.SOURCE_EBAY).associate { it.isbn to it.seenAt }
-                            de.buchradar.app.network.Booklooker.due(books.map { it.isbn to it.soldAt }, latest, System.currentTimeMillis(), BooklookerRefresh.intervalMillis(context))
-                                .count { de.buchradar.app.domain.BookIdentity.canonicalIsbn(it) == it }
-                        }.getOrDefault(0)
-                        val due = maxOf(dueBuyers, ebayDue)
+                        val due = otherSourcesDue()
                         message = if (due > 0) {
                             BooklookerRefresh.schedule(context, now = true)
                             "Momox ist aktuell. Weitere Quellen: " + (if (due == 1) "1 Buch wird" else "$due Bücher werden") + " abgefragt."
-                        } else "Alles ist aktuell."
+                        } else "Alles ist aktuell, auch bei den weiteren Quellen."
                     }
                     else scope.launch {
                         if (catchingOperation { MomoxCheckCoordinator.enqueue(context, snapshot) }.isFailure)
@@ -1155,6 +1158,9 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // The dialog's counts are Momox only; the other sources get their own line so "0" never looks like "nothing to do".
+                var otherDue by remember { mutableStateOf<Int?>(null) }
+                LaunchedEffect(momoxCheckDialogOpen) { otherDue = if (momoxCheckDialogOpen) catchingOperation { otherSourcesDue() }.getOrNull() else null }
                 if (momoxCheckDialogOpen) AlertDialog(
                     onDismissRequest = { momoxCheckDialogOpen = false },
                     title = { Text("Momox-Preise prüfen") },
@@ -1169,6 +1175,10 @@ class MainActivity : ComponentActivity() {
                                 RadioButton(selected = momoxCheckMode == key, onClick = null)
                                 Text("$label ($count)", modifier = Modifier.padding(start = 6.dp))
                             }
+                        }
+                        otherDue?.let { n ->
+                            Text(if (n == 0) "Die weiteren Quellen sind aktuell." else "Weitere Quellen: " + (if (n == 1) "1 Buch ist" else "$n Bücher sind") +
+                                " fällig. Sie werden bei der Prüfung mit abgefragt.", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
                         }
                     } },
                     confirmButton = { FilledTonalButton(modifier = Modifier.heightIn(min = ImportantButtonHeight), onClick = {
