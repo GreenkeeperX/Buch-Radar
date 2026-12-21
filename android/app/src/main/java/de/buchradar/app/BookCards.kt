@@ -86,7 +86,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-internal fun formatDateTime(millis: Long): String = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.GERMANY).format(Date(millis))
+internal fun formatDateTime(millis: Long): String = SimpleDateFormat("dd.MM.yyyy\u00A0HH:mm", Locale.GERMANY).format(Date(millis))
 
 /**
  * Overview above the list: title and counts, then the purchase value with the sale action.
@@ -196,8 +196,13 @@ internal fun BookCard(
                 Text(book.title ?: "Unbekannter Titel", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 book.author?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 // Without ISBN the hint stands once, at the Momox status below; this line then only shows the year.
-                val idLine = listOfNotNull(book.isbn.takeIf(String::isNotBlank)?.let(BookInputFormat::screenIsbn), book.publicationYear?.toString()).joinToString(" · ")
-                if (idLine.isNotEmpty()) Text(idLine, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // ISBN and year are separate items: at large font sizes the year moves to the next line instead of being cut off.
+                val idParts = listOfNotNull(book.isbn.takeIf(String::isNotBlank)?.let(BookInputFormat::screenIsbn), book.publicationYear?.toString())
+                if (idParts.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    idParts.forEachIndexed { index, part ->
+                        Text(if (index > 0) "· $part" else part, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, maxLines = 1)
+                    }
+                }
                 Spacer(Modifier.height(4.dp))
                 // Wraps whole items to the next line at large font sizes instead of breaking words.
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
