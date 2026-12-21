@@ -34,7 +34,7 @@ object SourceGuard {
      * ends the run but counts towards no pause.
      */
     fun fail(context: Context, id: String, kind: SourceBackoff.Kind, text: String, retryAfterSeconds: Long? = null): SourceStop {
-        if (kind == SourceBackoff.Kind.TRANSIENT && !phoneOnline(context)) return SourceStop("$id: Handy ohne Internet, zählt nicht als Störung", 0)
+        if (kind == SourceBackoff.Kind.TRANSIENT && !phoneOnline(context)) return SourceStop("$id: Handy ohne Internet ($text), zählt nicht als Störung", 0)
         val next = synchronized(lock) {
             SourceBackoff.failure(state(context, id), kind, System.currentTimeMillis(), retryAfterSeconds, Math.random())
                 .also { prefs(context).edit().putString("${id}_backoff", SourceBackoff.encode(it)).apply() }

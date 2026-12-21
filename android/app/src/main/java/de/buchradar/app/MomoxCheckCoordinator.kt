@@ -8,6 +8,8 @@ import de.buchradar.app.data.*
 import de.buchradar.app.domain.catchingOperation
 import de.buchradar.app.network.MomoxCatalog
 import de.buchradar.app.network.MomoxCheckException
+import de.buchradar.app.network.SourceGuard
+import de.buchradar.app.network.waitsForNetwork
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -68,7 +70,9 @@ object MomoxCheckCoordinator {
         val deadline = android.os.SystemClock.elapsedRealtime() + 4 * 60_000L
         // Unreadable answers in a row: one marks only its book, several mean Momox changed and pause the queue.
         var unknownInRow = 0
-        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+        // One summary line per pass instead of one line per book, so the log keeps more than a single run.
+        val tally = mutableMapOf<String, Int>()
+        try { while (android.os.SystemClock.elapsedRealtime() < deadline) {
             if (dao.getRun()?.pausedReason != null) return@withLock false
             val item = dao.nextCheck() ?: return@withLock false
             val book = dao.findByIsbn(item.isbn)
@@ -82,6 +86,11 @@ object MomoxCheckCoordinator {
             val check = result.getOrNull()
             val error = result.exceptionOrNull()
             val failure = error as? MomoxCheckException
+            if (waitsForNetwork(error, SourceGuard.phoneOnline(context))) {
+                // The worker runs again once Android reports a connection; the book keeps its retries and its status.
+                AppLog.add(context, "Momox: Handy ohne Internet, Prüfung wartet auf Verbindung")
+                return@withLock true
+            }
             if (error == null) SourceHealth.success(context, "momox")
             else SourceHealth.failure(context, "momox", error.message ?: SourceHealth.kind(error))
             unknownInRow = if (failure?.unknownFormat == true) unknownInRow + 1 else 0
@@ -114,10 +123,21 @@ object MomoxCheckCoordinator {
                 continue
             }
             finish(db, item, check?.status ?: "ERROR", check?.priceCents, error?.message)
-            AppLog.add(context, "Momox: ${check?.status ?: "ERROR"}" + if (failure?.unknownFormat == true) " (${error.message})" else "")
+            val status = check?.status ?: "ERROR"
+            tally[status] = (tally[status] ?: 0) + 1
+            if (error != null) AppLog.add(context, "Momox: Fehler (${error.message})")
             delay(1_000)
-        }
+        } } finally { summary(tally)?.let { AppLog.add(context, it) } }
         dao.pendingCount() > 0
+    }
+
+    /** "Momox: 25 Bücher geprüft (10 Ankauf, 13 kein Ankauf, 2 unbekannt)"; null when nothing was checked. */
+    internal fun summary(tally: Map<String, Int>): String? {
+        val total = tally.values.sum().takeIf { it > 0 } ?: return null
+        val parts = listOf("AVAILABLE" to "Ankauf", "NOT_AVAILABLE" to "kein Ankauf", "UNKNOWN" to "unbekannt")
+            .mapNotNull { (key, label) -> tally[key]?.takeIf { it > 0 }?.let { "$it $label" } } +
+            listOfNotNull(tally.filterKeys { it !in setOf("AVAILABLE", "NOT_AVAILABLE", "UNKNOWN") }.values.sum().takeIf { it > 0 }?.let { "$it Fehler" })
+        return "Momox: " + (if (total == 1) "1 Buch" else "$total Bücher") + " geprüft (" + parts.joinToString(", ") + ")"
     }
 
     private suspend fun finish(db: BuchRadarDatabase, item: PendingCheck, status: String?, price: Int?, error: String?) {
