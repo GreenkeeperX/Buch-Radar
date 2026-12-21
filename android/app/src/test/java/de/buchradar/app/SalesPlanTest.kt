@@ -55,4 +55,15 @@ class SalesPlanTest {
         val plan = SalesPlan.plan(mapOf("a" to mapOf("zoxs" to 300)), emptyMap(), mapOf("zoxs" to (5_000 to 495)))
         assertEquals(listOf("a"), plan.unassigned)
     }
+
+    @Test fun medifantenNeedsFiveItemsForItsFreeLabel() {
+        // 21.12.2026: "Paket lohnt sich" came for medifanten at 0,02 €; free label only from 5 items and 20 €.
+        val four = (1..4).associate { "b$it" to mapOf("wzm-medifanten" to 600) }
+        val tooFew = SalesPlan.plan(four, mapOf("wzm-medifanten" to 2_000))
+        assertTrue(tooFew.assignments.isEmpty())
+        val five = (1..5).associate { "b$it" to mapOf("wzm-medifanten" to 600) }
+        val plan = SalesPlan.plan(five, mapOf("wzm-medifanten" to 2_000))
+        assertEquals(5, plan.assignments.size); assertTrue(plan.totals.single().reached)
+        assertEquals(2_000, SalesPlan.minimumOf("wzm-medifanten", emptyMap()))
+    }
 }

@@ -12,10 +12,15 @@ object SalesPlan {
      * Known minimum values (or free-shipping thresholds that act like one) in cent, as of 01.12.2026:
      * Momox 10 € (Ankaufsbedingungen); rebuy free shipping from 10 € (rebuy.de/verkaufen/buecher); 1000Books free
      * shipping from 15 € (their cart answer "freeShippingAt": 15); ZOXS free shipping from 50 € (trusted.de, to be
-     * confirmed); Buchmaxe 15 € (comparison page). medifanten and Resell-Radar: none known.
+     * confirmed); Buchmaxe 15 € (comparison page); medifanten free parcel label from 20 € and 5 items, below that the
+     * seller pays postage (medifanten.de FAQ, 21.12.2026). Resell-Radar: free label for every sale, no minimum known.
      * Werzahltmehr buyers ("wzm-<slug>") use the same values as the direct buyer.
      */
-    val DEFAULT_MINIMUMS = mapOf("momox" to 1_000, "rebuy" to 1_000, "1000books" to 1_500, "buchmaxe" to 1_500)
+    val DEFAULT_MINIMUMS = mapOf("momox" to 1_000, "rebuy" to 1_000, "1000books" to 1_500, "buchmaxe" to 1_500, "medifanten" to 2_000)
+
+    /** Minimum number of items for free shipping, where a buyer has one besides the value. */
+    val MIN_ITEMS = mapOf("medifanten" to 5)
+    private fun minItems(buyer: String) = MIN_ITEMS[buyer.removePrefix("wzm-")] ?: 0
 
     /**
      * Buyers that also buy below their free-shipping limit and charge a known shipping fee instead (cent): the plan
@@ -46,7 +51,7 @@ object SalesPlan {
         val assignments = assign(offers, chosen)
         val totals = assignments.values.groupBy { it.buyer }.map { (buyer, list) ->
             val sum = list.sumOf { it.cents }; val min = minimums[buyer]; val ship = shipping[buyer]
-            BuyerTotal(buyer, list.size, sum, min ?: ship?.first, min == null || sum >= min, fee(sum, ship))
+            BuyerTotal(buyer, list.size, sum, min ?: ship?.first, (min == null || sum >= min) && list.size >= minItems(buyer), fee(sum, ship))
         }.sortedByDescending { it.sumCents }
         return Plan(assignments, totals, offers.keys.filter { it !in assignments })
     }
@@ -60,7 +65,7 @@ object SalesPlan {
     private fun fee(sum: Int, ship: Pair<Int, Int>?): Int = if (ship != null && sum < ship.first) ship.second else 0
 
     private fun valid(assignments: Map<String, Assignment>, minimums: Map<String, Int>): Boolean =
-        assignments.values.groupBy { it.buyer }.all { (buyer, list) -> list.sumOf { it.cents } >= (minimums[buyer] ?: 0) }
+        assignments.values.groupBy { it.buyer }.all { (buyer, list) -> list.sumOf { it.cents } >= (minimums[buyer] ?: 0) && list.size >= minItems(buyer) }
 
     /** Highest payout after shipping fees; a buyer whose fee eats its payout is simply not used. */
     private fun exact(offers: Map<String, Map<String, Int>>, buyers: List<String>, minimums: Map<String, Int>,
@@ -80,7 +85,7 @@ object SalesPlan {
         val set = buyers.toMutableSet()
         while (true) {
             val a = assign(offers, set)
-            val failing = a.values.groupBy { it.buyer }.filter { (b, l) -> l.sumOf { it.cents } < (minimums[b] ?: 0) }
+            val failing = a.values.groupBy { it.buyer }.filter { (b, l) -> l.sumOf { it.cents } < (minimums[b] ?: 0) || l.size < minItems(b) }
             if (failing.isEmpty()) return set
             set -= failing.minByOrNull { (_, l) -> l.sumOf { it.cents } }!!.key
         }
