@@ -39,3 +39,12 @@ class OfflineRetryTest {
         assertEquals(line("16:00:00", "Buch 399"), log.last())
     }
 }
+
+class MomoxSummaryTest {
+    @Test fun summaryCountsStatuses() {
+        assertEquals("Momox: 25 Bücher geprüft (10 Ankauf, 13 kein Ankauf, 2 Fehler)",
+            MomoxCheckCoordinator.summary(mapOf("AVAILABLE" to 10, "NOT_AVAILABLE" to 13, "ERROR" to 2)))
+        assertEquals("Momox: 1 Buch geprüft (1 unbekannt)", MomoxCheckCoordinator.summary(mapOf("UNKNOWN" to 1)))
+        assertNull(MomoxCheckCoordinator.summary(emptyMap()))
+    }
+}
