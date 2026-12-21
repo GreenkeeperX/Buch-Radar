@@ -329,9 +329,9 @@ private fun SourcesSummary(context: Context, startOpen: Boolean = false) {
     }
 }
 
-/** Switching a source on starts its run at once in the background; say so, since nothing else shows it. */
+/** Switching a source on starts its run at once in the background; say so, since nothing else shows it. Toasts show two lines at most. */
 private fun announceFetch(context: Context, label: String) =
-    android.widget.Toast.makeText(context, "$label wird jetzt im Hintergrund abgefragt. Den Stand zeigt Einstellungen → Quellen.", android.widget.Toast.LENGTH_LONG).show()
+    android.widget.Toast.makeText(context, "$label wird jetzt abgefragt. Stand: Einstellungen → Quellen.", android.widget.Toast.LENGTH_LONG).show()
 
 /** Compact source status: coloured dot (green ok, red failure, grey unused), name, short text. */
 @Composable
