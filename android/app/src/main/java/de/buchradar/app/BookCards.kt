@@ -197,10 +197,11 @@ internal fun BookCard(
                 book.author?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 // Without ISBN the hint stands once, at the Momox status below; this line then only shows the year.
                 // ISBN and year are separate items: at large font sizes the year moves to the next line instead of being cut off.
+                // The year stands in brackets, which reads the same beside the ISBN and on a line of its own.
                 val idParts = listOfNotNull(book.isbn.takeIf(String::isNotBlank)?.let(BookInputFormat::screenIsbn), book.publicationYear?.toString())
                 if (idParts.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     idParts.forEachIndexed { index, part ->
-                        Text(if (index > 0) "· $part" else part, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, maxLines = 1)
+                        Text(if (index > 0) "($part)" else part, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, maxLines = 1)
                     }
                 }
                 Spacer(Modifier.height(4.dp))
