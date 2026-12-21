@@ -136,7 +136,7 @@ fun SettingsScreen(theme: String, onTheme: (String) -> Unit, onClose: () -> Unit
                         } }
                         if (notifications) {
                             item { ChoiceMenu(if(threshold == 0) "Ohne Mindestwert" else "Ab ${threshold / 100} €", listOf("0" to "Ohne Mindestwert", "1000" to "Ab 10 €", "1500" to "Ab 15 €")) { threshold = it.toInt(); prefs.edit().putBoolean("notify_threshold", threshold > 0).putInt("notify_threshold_cents", threshold).apply() } }
-                            item { Text("10 €: Mindestankaufswert. Die Momox-Bücherseite nennt 15 € für Abholung. Maßgeblich sind die Bedingungen beim Verkauf. Klappt die Prüfung wiederholt nicht, meldet die App das einmal, unabhängig vom Mindestwert.", style = MaterialTheme.typography.bodyMedium) }
+                            item { Text("Momox-Bücher meldet die App erst, wenn sie zusammen mindestens den Mindestwert erreichen, ohne Mindestwert ab 10 € (Mindestankaufswert). Die Momox-Bücherseite nennt 15 € für Abholung. Maßgeblich sind die Bedingungen beim Verkauf. Klappt die Prüfung wiederholt nicht, meldet die App das einmal, unabhängig vom Mindestwert.", style = MaterialTheme.typography.bodyMedium) }
                             item {
                                 var packages by remember { mutableStateOf(prefs.getBoolean("notify_packages", true)) }
                                 SwitchRow("Wenn ein Ankäufer-Paket lohnt", packages) { packages = it; prefs.edit().putBoolean("notify_packages", it).apply() }

@@ -10,7 +10,8 @@ import java.util.Locale
 /**
  * Pure decision whether a finished automatic Momox check reports a notification. It reports only what is worth
  * acting on: books newly accepted by Momox, the total reaching the threshold for the first time, or a check that
- * keeps failing (an access problem at once, other failures after two automatic runs in a row).
+ * keeps failing (an access problem at once, other failures after two automatic runs in a row). Accepted books are
+ * reported only once their total reaches [minimumCents]: below Momox's minimum order a sale is not possible anyway.
  */
 object MomoxNotificationRules {
     data class Settings(val enabled: Boolean, val permitted: Boolean, val thresholdOn: Boolean, val thresholdCents: Int)
@@ -18,6 +19,10 @@ object MomoxNotificationRules {
     /** What was last reported, kept in preferences: ISBNs only, never titles. */
     data class State(val knownIsbns: Set<String> = emptySet(), val aboveThreshold: Boolean = false, val failStreak: Int = 0,
                      val errorReported: Boolean = false, val lastSuccessAt: Long? = null)
+
+    /** Momox's minimum order value; a chosen threshold above it wins. */
+    const val MOMOX_MINIMUM_CENTS = 1_000
+    fun minimumCents(settings: Settings) = if (settings.thresholdOn) maxOf(settings.thresholdCents, MOMOX_MINIMUM_CENTS) else MOMOX_MINIMUM_CENTS
 
     data class Notice(val title: String, val text: String, val error: Boolean)
     data class Decision(val notice: Notice?, val state: State)
@@ -39,8 +44,9 @@ object MomoxNotificationRules {
         val available = books.filter { de.buchradar.app.domain.BookListQuery.momoxEligible(it) && it.soldAt == null && it.momoxStatus == "AVAILABLE" && it.lastAttemptStatus != "ERROR" && now - (it.lastCheckedAt ?: 0) < 86_400_000 }
         val isbns = available.map { it.isbn }.toSet()
         val value = available.sumOf { (it.currentPriceCents ?: 0).toLong() }
-        val above = settings.thresholdOn && value >= settings.thresholdCents
-        val newOnes = isbns - state.knownIsbns
+        val above = value >= minimumCents(settings)
+        // New books below the minimum become known silently; reaching the minimum later reports them all at once.
+        val newOnes = if (above) isbns - state.knownIsbns else emptySet()
         val crossed = above && !state.aboveThreshold
         // Disappearing books and price changes update the state silently, so a book that returns counts as new.
         val next = State(knownIsbns = isbns, aboveThreshold = above, failStreak = 0, errorReported = false, lastSuccessAt = now)
