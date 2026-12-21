@@ -32,7 +32,7 @@ data class BuyerOffer(val name: String, val cents: Int?, val at: Long?, val minC
                       /** Older than the staleness limit: shown greyed with its date, counts nowhere until renewed. */
                       val stale: Boolean = false)
 
-private fun stand(at: Long) = SimpleDateFormat("dd.MM. HH:mm", Locale.GERMANY).format(Date(at))
+private fun stand(at: Long) = SimpleDateFormat("dd.MM.\u00A0HH:mm", Locale.GERMANY).format(Date(at))
 private fun euro(cents: Int) = de.buchradar.app.network.Booklooker.euro(cents)
 
 @Composable
@@ -113,8 +113,10 @@ fun BuyerOfferRow(offer: BuyerOffer, bestCents: Int?, onMark: ((String?) -> Unit
                 offer.at?.let { Text((if (offer.stale) "Stand vom " else "Stand ") + stand(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 offer.minCents?.let { min -> MinimumLine(min, offer.totalCents) }
             }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(amount, style = MaterialTheme.typography.titleMedium, color = color, fontWeight = FontWeight.SemiBold)
+            // Capped width: a long status ("kennt die ISBN nicht") wraps here instead of squeezing the date on the left.
+            Column(Modifier.widthIn(max = 140.dp), horizontalAlignment = Alignment.End) {
+                Text(amount, style = MaterialTheme.typography.titleMedium, color = color, fontWeight = FontWeight.SemiBold,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End)
                 if (ratingWord.isNotEmpty()) Text(ratingWord, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

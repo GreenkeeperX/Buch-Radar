@@ -339,7 +339,7 @@ private fun SourceRow(id: String, name: String, state: SourceHealth.State, oldes
     val context = androidx.compose.ui.platform.LocalContext.current
     var paused by remember(id) { mutableStateOf(de.buchradar.app.network.SourceGuard.pausedUntil(context, id).takeIf { it > System.currentTimeMillis() }) }
     val status = de.buchradar.app.ui.LocalStatusColors.current
-    val format = remember { java.text.SimpleDateFormat("dd.MM. HH:mm", java.util.Locale.GERMANY) }
+    val format = remember { java.text.SimpleDateFormat("dd.MM.\u00A0HH:mm", java.util.Locale.GERMANY) }
     // Two calm lines: name (in the source's own colour) with a short status, then small grey details.
     val (color, short) = when {
         state.attemptAt == null -> MaterialTheme.colorScheme.outline to "nicht genutzt"
